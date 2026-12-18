@@ -10,7 +10,7 @@
 //! games played before this shipped, or outside Hydra.
 //!
 //! What it costs the user's PC:
-//! - Any other game stops at a lookup in the parser list.
+//! - Any other game stops at a lookup of its library row in the parser list.
 //! - One low-priority worker thread runs one game at a time, and nothing
 //!   while a game is running: games queued then wait until no game runs.
 //! - Save files whose paths, sizes and modification times match the last run
@@ -26,11 +26,22 @@
 //! - A document equal to the last one sent is not sent again.
 //! - A document the API refused is not read again until the files change or
 //!   Hydra updates.
+//!
+//! Games are matched by their library row (hydra_save_stats::find_game_for):
+//! a Steam game by its app id, an Epic copy by the Steam game the catalogue
+//! links it to, else an Epic or custom game by its exact title.
+//!
+//! Each run also keeps a short summary of what it read
+//! (hydra_save_stats::overview) under keys::SAVE_STATS_OVERVIEW, sent or
+//! not, and the game page shows it (game/progress.rs): the page never reads
+//! save files itself. Custom games are read for that summary only; the API
+//! doesn't have them.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gpui::{App, AppContext, Entity, Global};
 use hydra_cloud_save::ctx::Ctx;
 use hydra_cloud_save::model::GameId;
 use hydra_cloud_save::save_files::{LocalSaveFile, local_save_files};
@@ -39,10 +50,12 @@ use hydra_core::api::{ApiError, HydraApi, Options};
 use hydra_core::api_gate::{self, Priority};
 use hydra_core::config;
 use hydra_db::{Db, keys};
-use hydra_save_stats::{FileContent, SaveFile};
+use hydra_save_stats::overview::{self, Overview};
+use hydra_save_stats::{FileContent, GameIdentity, GameStats, SaveFile};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app;
+use crate::{app, ui_thread};
 
 /// The API feature flag that turns uploads on.
 const FEATURE: &str = "SAVE_STATS";
@@ -69,7 +82,53 @@ enum Job {
 
 static QUEUE: OnceLock<Sender<Job>> = OnceLock::new();
 
-pub fn init() {
+/// What a run kept for the game page, under keys::SAVE_STATS_OVERVIEW.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProgress {
+    /// The fingerprint of the save files it was read from.
+    pub files: String,
+    /// The overview::VERSION that built it.
+    pub version: u32,
+    pub read_at_ms: i64,
+    /// The parser's slug; `None` when the files gave no stats.
+    #[serde(default)]
+    pub game: Option<String>,
+    /// `None` when the files gave nothing to show.
+    #[serde(default)]
+    pub overview: Option<Overview>,
+}
+
+/// Bumped on the UI thread when a run changes a game's summary.
+#[derive(Default)]
+pub struct ProgressUpdates {
+    pub revision: u64,
+    /// The "shop:objectId" whose summary changed last.
+    pub last: Option<String>,
+}
+
+struct UpdatesGlobal(Entity<ProgressUpdates>);
+
+impl Global for UpdatesGlobal {}
+
+pub fn updates(cx: &App) -> Option<Entity<ProgressUpdates>> {
+    cx.try_global::<UpdatesGlobal>().map(|g| g.0.clone())
+}
+
+/// The newest summary with something to show among these library rows
+/// ("shop:objectId"): the copies one game page stands for. Reads the
+/// database; call it off the UI thread.
+pub fn progress(db: &Db, games: &[String]) -> Option<SaveProgress> {
+    games
+        .iter()
+        .filter_map(|key| db.get_in::<SaveProgress>(keys::SAVE_STATS_OVERVIEW, key))
+        .filter(|progress| progress.overview.as_ref().is_some_and(|o| !o.is_empty()))
+        .max_by_key(|progress| progress.read_at_ms)
+}
+
+pub fn init(cx: &mut App) {
+    let entity = cx.new(|_| ProgressUpdates::default());
+    cx.set_global(UpdatesGlobal(entity));
     let (sender, receiver) = mpsc::channel();
     if QUEUE.set(sender.clone()).is_err() {
         return;
@@ -112,7 +171,7 @@ pub fn init() {
 /// A game closed and its post-exit cloud save sync is done (called on that
 /// sync's thread).
 pub fn after_exit(game: &GameId) {
-    if hydra_save_stats::find_game(&game.shop, &game.object_id).is_none() {
+    if parser_for(&app::db(), game).is_none() {
         return;
     }
     if let Some(queue) = QUEUE.get() {
@@ -169,7 +228,7 @@ fn run(db: &Db, api: &HydraApi, pending: &mut Vec<GameId>) {
 /// Reads the game's saves when they changed since the last run, and sends
 /// the document when it changed too. Returns whether any file was read.
 fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
-    let Some(parser) = hydra_save_stats::find_game(&game.shop, &game.object_id) else {
+    let Some(parser) = parser_for(&ctx.db, game) else {
         return false;
     };
     // The run belongs to the account signed in now: a sign-out or account
@@ -190,6 +249,7 @@ fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
         Ok(files) if !files.is_empty() => files,
         Ok(_) => {
             log::info!("No save files found for {}:{}", game.shop, game.object_id);
+            forget_progress(&ctx.db, game);
             return false;
         }
         Err(error) => {
@@ -225,7 +285,13 @@ fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
     // those without a document on the API count as refused.
     let retry = last_version.as_deref() != Some(config::app_version())
         && (last_refused || (last_version.is_none() && last_text("document").is_none()));
-    if last_text("files").as_deref() == Some(fingerprint.as_str()) && !retry {
+    // The page's summary is built again when a newer build summarizes
+    // differently, or was never built (runs from before it existed).
+    let progress_current = ctx
+        .db
+        .get_in::<SaveProgress>(keys::SAVE_STATS_OVERVIEW, &progress_key(game))
+        .is_some_and(|kept| kept.files == fingerprint && kept.version == overview::VERSION);
+    if last_text("files").as_deref() == Some(fingerprint.as_str()) && !retry && progress_current {
         log::debug!(
             "The save files of {}:{} have not changed",
             game.shop,
@@ -297,6 +363,9 @@ fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
         &parsed.keyless,
         hydra_save_stats::MAX_KEYLESS_HINTS,
     );
+    if !unreadable {
+        keep_progress(&ctx.db, game, &fingerprint, parsed.stats.as_ref());
+    }
     let Some(stats) = parsed.stats else {
         log::info!(
             "The save files of {}:{} gave no save stats ({} files)",
@@ -309,6 +378,13 @@ fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
         }
         return true;
     };
+    // The API has no custom games: their stats are for the page only.
+    if game.shop == "custom" {
+        if !unreadable {
+            save(None, false);
+        }
+        return true;
+    }
     let Ok(body) = serde_json::to_value(&stats) else {
         return true;
     };
@@ -360,6 +436,84 @@ fn send_if_changed(ctx: &Ctx, api: &HydraApi, game: &GameId) -> bool {
         }
     }
     true
+}
+
+/// The game's parser, matched with what its library row knows: the
+/// catalogue's Steam game and the title.
+fn parser_for(db: &Db, game: &GameId) -> Option<&'static hydra_save_stats::Game> {
+    let record: Option<Value> = db.get_in(keys::GAMES, &progress_key(game));
+    parser_for_record(&game.shop, &game.object_id, record.as_ref())
+}
+
+fn parser_for_record(
+    shop: &str,
+    object_id: &str,
+    record: Option<&Value>,
+) -> Option<&'static hydra_save_stats::Game> {
+    hydra_save_stats::find_game_for(&GameIdentity::from_library_row(shop, object_id, record))
+}
+
+fn progress_key(game: &GameId) -> String {
+    keys::game(&game.shop, &game.object_id)
+}
+
+/// Keeps the summary of what a run read for the game page, and tells an
+/// open page when it changed.
+fn keep_progress(db: &Db, game: &GameId, files: &str, stats: Option<&GameStats>) {
+    let key = progress_key(game);
+    let summary = stats
+        .map(|stats| overview::overview(&stats.data))
+        .filter(|summary| !summary.is_empty());
+    let changed = db
+        .get_in::<SaveProgress>(keys::SAVE_STATS_OVERVIEW, &key)
+        .is_none_or(|kept| kept.overview != summary);
+    let read_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or_default();
+    let progress = SaveProgress {
+        files: files.to_string(),
+        version: overview::VERSION,
+        read_at_ms,
+        game: stats.map(|stats| stats.game.to_string()),
+        overview: summary,
+    };
+    if let Err(error) = db.put_in(keys::SAVE_STATS_OVERVIEW, &key, &progress) {
+        log::warn!("Could not store the save progress of {key}: {error}");
+        return;
+    }
+    if changed {
+        announce(key);
+    }
+}
+
+/// The game's saves are gone: its page shows no summary.
+fn forget_progress(db: &Db, game: &GameId) {
+    let key = progress_key(game);
+    if db
+        .get_in::<SaveProgress>(keys::SAVE_STATS_OVERVIEW, &key)
+        .is_none()
+    {
+        return;
+    }
+    if let Err(error) = db.delete_in(keys::SAVE_STATS_OVERVIEW, &key) {
+        log::warn!("Could not remove the save progress of {key}: {error}");
+        return;
+    }
+    announce(key);
+}
+
+fn announce(key: String) {
+    ui_thread::invoke(move |cx| {
+        if let Some(updates) = updates(cx) {
+            updates.update(cx, |updates, cx| {
+                updates.revision += 1;
+                updates.last = Some(key);
+                cx.notify();
+            });
+        }
+    });
 }
 
 /// Account ids kept as parser hints.
@@ -424,7 +578,7 @@ fn supported_library_games(db: &Db) -> Vec<GameId> {
         .filter_map(|game| {
             let shop = game.get("shop")?.as_str()?;
             let object_id = game.get("objectId")?.as_str()?;
-            hydra_save_stats::find_game(shop, object_id)?;
+            parser_for_record(shop, object_id, Some(game))?;
             Some(GameId::new(shop, object_id))
         })
         .collect();

@@ -55,6 +55,10 @@ pub const SAVE_STATS_ACCOUNTS: &str = "save-stats-accounts";
 /// first (`hydra-gpui` services::save_stats). Parser hints that skip that
 /// search next time; never sent anywhere.
 pub const SAVE_STATS_KEYLESS: &str = "save-stats-keyless";
+/// Per "shop:objectId": the summary of the game's local saves that its page
+/// shows (`hydra_save_stats::overview`), with the fingerprint of the save
+/// files it was read from (`hydra-gpui` services::save_stats). Local only.
+pub const SAVE_STATS_OVERVIEW: &str = "save-stats-overview";
 pub const STEAM_SYNC_RUN: &str = "steamSyncRun";
 pub const CHAT_NOTIFICATION_CURSOR: &str = "chatNotificationCursor";
 pub const LEADERBOARD_NOTIFICATIONS_SHOWN: &str = "leaderboardNotificationsShown";

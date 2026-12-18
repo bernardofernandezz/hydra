@@ -870,7 +870,7 @@ fn meta_ink(slot: &str, native: gpui::Rgba) -> gpui::Rgba {
 
 /// The progress track and its fill; the platinum gradient when complete.
 /// `themed`: the summary's `__stats__progress-track` / `-bar` slots.
-fn progress_bar(height: f32, fraction: f32, completed: bool, themed: bool) -> gpui::Div {
+pub(crate) fn progress_bar(height: f32, fraction: f32, completed: bool, themed: bool) -> gpui::Div {
     use crate::custom_theme::{apply, slot};
     let bar_bg = themed && apply::has_background(slot::ACHIEVEMENTS_PROGRESS_BAR);
     div()

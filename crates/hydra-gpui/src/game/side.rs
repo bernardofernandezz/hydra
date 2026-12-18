@@ -1,6 +1,7 @@
-//! The sidebar sections: achievements, stats, HowLongToBeat, controller
-//! support, requirements and languages, collapsible with the 400ms
-//! cubic-bezier(0, 1, 0, 1) height animation and the 200ms chevron turn.
+//! The sidebar sections: achievements, progress (progress.rs), stats,
+//! HowLongToBeat, controller support, requirements and languages,
+//! collapsible with the 400ms cubic-bezier(0, 1, 0, 1) height animation and
+//! the 200ms chevron turn.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -312,6 +313,10 @@ impl GamePage {
             sections.push(self.lazy.placeholder("achievements"));
         } else if let Some(section) = self.render_achievements(now, cx) {
             sections.push(self.lazy.track("achievements", section));
+        }
+        // ---- what the save stats worker read from the local saves (progress.rs)
+        if let Some(section) = self.lazy_part("progress", |p| p.render_save_progress(now, cx)) {
+            sections.push(section);
         }
 
         // ---- ranking
