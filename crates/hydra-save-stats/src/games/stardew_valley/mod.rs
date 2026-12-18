@@ -44,6 +44,7 @@ pub const GAME: Game = Game {
     slug: "stardew-valley",
     contract_version: 1,
     steam_app_ids: &["413150"],
+    titles: &["Stardew Valley"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

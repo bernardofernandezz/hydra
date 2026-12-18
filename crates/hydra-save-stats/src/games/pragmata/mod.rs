@@ -94,6 +94,7 @@ pub const GAME: Game = Game {
     slug: "pragmata",
     contract_version: 1,
     steam_app_ids: &["3357650"],
+    titles: &["PRAGMATA"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

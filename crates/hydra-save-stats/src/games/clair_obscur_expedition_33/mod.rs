@@ -28,6 +28,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "clair-obscur-expedition-33",
     contract_version: 1,
     steam_app_ids: &["1903340"],
+    titles: &["Clair Obscur: Expedition 33"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

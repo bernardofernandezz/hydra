@@ -55,6 +55,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "stellar-blade",
     contract_version: 1,
     steam_app_ids: &["3489700"],
+    titles: &["Stellar Blade"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

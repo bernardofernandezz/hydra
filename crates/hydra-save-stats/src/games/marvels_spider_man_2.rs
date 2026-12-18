@@ -48,6 +48,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "marvels-spider-man-2",
     contract_version: 1,
     steam_app_ids: &["2651280"],
+    titles: &["Marvel's Spider-Man 2"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

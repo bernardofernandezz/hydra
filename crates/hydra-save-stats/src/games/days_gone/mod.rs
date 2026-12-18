@@ -34,6 +34,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "days-gone",
     contract_version: 1,
     steam_app_ids: &["1259420"],
+    titles: &["Days Gone"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

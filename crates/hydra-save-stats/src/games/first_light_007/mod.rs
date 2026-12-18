@@ -67,6 +67,7 @@ pub const GAME: Game = Game {
     slug: "007-first-light",
     contract_version: 1,
     steam_app_ids: &["3768760"],
+    titles: &["007 First Light"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

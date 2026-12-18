@@ -55,6 +55,7 @@ pub const GAME: Game = Game {
     slug: "hollow-knight-silksong",
     contract_version: 1,
     steam_app_ids: &["1030300"],
+    titles: &["Hollow Knight: Silksong"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

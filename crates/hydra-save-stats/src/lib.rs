@@ -17,6 +17,8 @@
 pub mod bytes;
 mod formats;
 mod games;
+mod identity;
+pub mod overview;
 pub mod source;
 pub(crate) mod table_data;
 
@@ -24,6 +26,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 
+pub use identity::{GameIdentity, find_game_for, normalize_title};
 pub use source::{FileContent, SaveFile};
 
 /// One game's parser.
@@ -34,6 +37,12 @@ pub struct Game {
     /// field, a renamed field, a fixed offset.
     pub contract_version: u32,
     pub steam_app_ids: &'static [&'static str],
+    /// Store titles of this game, for copies with no Steam id to go by (an
+    /// Epic game the catalogue doesn't link to Steam, a game added by hand).
+    /// They match whole, ignoring case, punctuation and trademark signs (see
+    /// [`find_game_for`]). Only titles that name this game and no other: a
+    /// remake that shares its name with the original lists neither bare name.
+    pub titles: &'static [&'static str],
     /// Reads every file of one snapshot. `None` when no file was recognized.
     pub parse: fn(&[SaveFile]) -> Option<serde_json::Value>,
     /// JSON Schema of the document `parse` emits; hydra-api validates uploads with it.
@@ -82,13 +91,14 @@ pub fn games() -> &'static [Game] {
     games::GAMES
 }
 
+/// The parser of a Steam game. Other shops need more than their own id to
+/// be matched: see [`find_game_for`].
 pub fn find_game(shop: &str, object_id: &str) -> Option<&'static Game> {
-    match shop {
-        "steam" => games::GAMES
-            .iter()
-            .find(|game| game.steam_app_ids.contains(&object_id)),
-        _ => None,
-    }
+    find_game_for(&GameIdentity {
+        shop,
+        object_id,
+        ..GameIdentity::default()
+    })
 }
 
 /// Reads one snapshot. `None` when the game has no parser or nothing could be
@@ -124,13 +134,24 @@ pub fn parse_with_accounts(
     account_hints: &[u64],
     keyless_hints: &[u64],
 ) -> Parsed {
-    let Some(game) = find_game(shop, object_id) else {
-        return Parsed {
+    match find_game(shop, object_id) {
+        Some(game) => parse_game(game, files, account_hints, keyless_hints),
+        None => Parsed {
             stats: None,
             accounts: Vec::new(),
             keyless: Vec::new(),
-        };
-    };
+        },
+    }
+}
+
+/// [`parse_with_accounts`] with a parser the caller already found, for a
+/// game [`find_game_for`] matched by more than its shop id.
+pub fn parse_game(
+    game: &'static Game,
+    files: &[SaveFile],
+    account_hints: &[u64],
+    keyless_hints: &[u64],
+) -> Parsed {
     let (data, accounts, keyless) = accounts::scope(account_hints, keyless_hints, || {
         catch_unwind(AssertUnwindSafe(|| (game.parse)(files)))
             .ok()

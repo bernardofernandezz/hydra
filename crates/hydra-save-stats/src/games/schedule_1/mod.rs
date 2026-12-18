@@ -63,6 +63,7 @@ pub const GAME: Game = Game {
     slug: "schedule-1",
     contract_version: 1,
     steam_app_ids: &["3164500"],
+    titles: &["Schedule I"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

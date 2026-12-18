@@ -107,6 +107,7 @@ pub const GAME: Game = Game {
     slug: "onimusha-way-of-the-sword",
     contract_version: 1,
     steam_app_ids: &["2638890"],
+    titles: &["Onimusha: Way of the Sword"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

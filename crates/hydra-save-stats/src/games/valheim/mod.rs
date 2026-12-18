@@ -67,6 +67,7 @@ pub const GAME: Game = Game {
     slug: "valheim",
     contract_version: 1,
     steam_app_ids: &["892970"],
+    titles: &["Valheim"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

@@ -55,6 +55,7 @@ pub const GAME: Game = Game {
     slug: "red-dead-redemption-2",
     contract_version: 1,
     steam_app_ids: &["1174180"],
+    titles: &["Red Dead Redemption 2"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

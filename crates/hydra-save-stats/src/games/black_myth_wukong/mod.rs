@@ -43,6 +43,7 @@ pub const GAME: Game = Game {
     slug: "black-myth-wukong",
     contract_version: 1,
     steam_app_ids: &["2358720"],
+    titles: &["Black Myth: Wukong"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

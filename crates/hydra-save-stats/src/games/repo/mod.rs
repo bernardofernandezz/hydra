@@ -45,6 +45,7 @@ pub const GAME: Game = Game {
     slug: "repo",
     contract_version: 1,
     steam_app_ids: &["3241660"],
+    titles: &["R.E.P.O."],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

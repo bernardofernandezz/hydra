@@ -57,6 +57,7 @@ pub const GAME: Game = Game {
     slug: "the-last-of-us-part-1",
     contract_version: 1,
     steam_app_ids: &["1888930"],
+    titles: &["The Last of Us Part I"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

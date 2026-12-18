@@ -45,6 +45,7 @@ pub const GAME: Game = Game {
     slug: "cuphead",
     contract_version: 1,
     steam_app_ids: &["268910"],
+    titles: &["Cuphead"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

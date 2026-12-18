@@ -62,6 +62,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "cyberpunk-2077",
     contract_version: 1,
     steam_app_ids: &["1091500"],
+    titles: &["Cyberpunk 2077"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

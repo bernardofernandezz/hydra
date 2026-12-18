@@ -90,6 +90,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "control-resonant",
     contract_version: 1,
     steam_app_ids: &["3669870"],
+    titles: &["CONTROL Resonant"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

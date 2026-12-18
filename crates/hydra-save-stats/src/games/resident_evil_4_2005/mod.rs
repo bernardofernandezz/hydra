@@ -68,6 +68,10 @@ pub const GAME: Game = Game {
     slug: "resident-evil-4-2005",
     contract_version: 1,
     steam_app_ids: &["254700"],
+    titles: &[
+        "Resident Evil 4 (2005)",
+        "Resident Evil 4 Ultimate HD Edition",
+    ],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

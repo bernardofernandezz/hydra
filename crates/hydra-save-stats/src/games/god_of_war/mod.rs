@@ -52,6 +52,7 @@ pub const GAME: Game = Game {
     slug: "god-of-war",
     contract_version: 1,
     steam_app_ids: &["1593500"],
+    titles: &["God of War"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

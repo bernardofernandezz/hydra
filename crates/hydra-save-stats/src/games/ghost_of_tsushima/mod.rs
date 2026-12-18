@@ -50,6 +50,7 @@ pub const GAME: Game = Game {
     slug: "ghost-of-tsushima",
     contract_version: 1,
     steam_app_ids: &["2215430"],
+    titles: &["Ghost of Tsushima", "Ghost of Tsushima DIRECTOR'S CUT"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,
