@@ -134,6 +134,16 @@ Optional environment:
 | `HYDRA_ANALYTICS_DEBUG=1` | Prints every analytics event instead of sending it, in any build. Nothing is stored. |
 | `HYDRA_UPDATE_RELEASES_FEED` | The release feed the updater reads (default: the API's `/neo/releases`); `off` turns it off. With `HYDRA_UPDATE_PUBLIC_KEY` and `HYDRA_UPDATE_INSTALL_DIR` (a fixture folder) it drives the whole update against a local feed. |
 
+## Test
+
+```sh
+cargo test --workspace
+```
+
+CI runs it on Linux in the build workflow's "Lint and test" job, after
+rustfmt and clippy. Tests behind `cfg(windows)` (hydra-epic's prerequisite
+runner, hydra-cloud-save's path scanner) only run on a Windows machine.
+
 ## Releasing
 
 The **Release** workflow (`.github/workflows/release.yml`, run by hand)
