@@ -49,6 +49,10 @@ pub const GAME: Game = Game {
     slug: "grand-theft-auto-4",
     contract_version: 1,
     steam_app_ids: &["12210"],
+    titles: &[
+        "Grand Theft Auto IV",
+        "Grand Theft Auto IV: The Complete Edition",
+    ],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

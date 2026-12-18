@@ -73,6 +73,7 @@ pub const GAME: Game = Game {
     slug: "silent-hill-2",
     contract_version: 1,
     steam_app_ids: &["2124490"],
+    titles: &["SILENT HILL 2 Remake"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

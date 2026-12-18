@@ -83,6 +83,7 @@ pub const GAME: Game = Game {
     slug: "the-last-of-us-part-2-remastered",
     contract_version: 1,
     steam_app_ids: &["2531310"],
+    titles: &["The Last of Us Part II Remastered"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

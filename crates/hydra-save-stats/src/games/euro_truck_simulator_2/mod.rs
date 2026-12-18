@@ -43,6 +43,7 @@ pub const GAME: Game = Game {
     slug: "euro-truck-simulator-2",
     contract_version: 1,
     steam_app_ids: &["227300"],
+    titles: &["Euro Truck Simulator 2"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

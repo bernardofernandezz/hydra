@@ -52,6 +52,7 @@ pub const GAME: Game = Game {
     slug: "terraria",
     contract_version: 1,
     steam_app_ids: &["105600"],
+    titles: &["Terraria"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

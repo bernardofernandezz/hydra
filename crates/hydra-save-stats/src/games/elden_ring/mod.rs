@@ -48,6 +48,7 @@ pub const GAME: Game = Game {
     slug: "elden-ring",
     contract_version: 1,
     steam_app_ids: &["1245620"],
+    titles: &["ELDEN RING"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

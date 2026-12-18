@@ -77,6 +77,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "crimson-desert",
     contract_version: 1,
     steam_app_ids: &["3321460"],
+    titles: &["Crimson Desert"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

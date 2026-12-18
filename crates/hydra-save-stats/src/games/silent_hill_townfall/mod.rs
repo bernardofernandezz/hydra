@@ -70,6 +70,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "silent-hill-townfall",
     contract_version: 1,
     steam_app_ids: &["1636440"],
+    titles: &["SILENT HILL: Townfall"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

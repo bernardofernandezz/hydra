@@ -67,6 +67,7 @@ pub const GAME: Game = Game {
     slug: "dark-souls-remastered",
     contract_version: 1,
     steam_app_ids: &["570940"],
+    titles: &["DARK SOULS: REMASTERED"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

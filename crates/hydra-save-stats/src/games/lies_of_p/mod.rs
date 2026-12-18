@@ -36,6 +36,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "lies-of-p",
     contract_version: 1,
     steam_app_ids: &["1627720"],
+    titles: &["Lies of P"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

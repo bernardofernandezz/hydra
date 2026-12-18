@@ -66,6 +66,7 @@ pub const GAME: Game = Game {
     slug: "hollow-knight",
     contract_version: 1,
     steam_app_ids: &["367520"],
+    titles: &["Hollow Knight"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

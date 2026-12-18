@@ -74,6 +74,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "the-blood-of-dawnwalker",
     contract_version: 1,
     steam_app_ids: &["3751260"],
+    titles: &["The Blood of Dawnwalker"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

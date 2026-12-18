@@ -92,6 +92,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "control-ultimate-edition",
     contract_version: 1,
     steam_app_ids: &["870780"],
+    titles: &["CONTROL Ultimate Edition"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

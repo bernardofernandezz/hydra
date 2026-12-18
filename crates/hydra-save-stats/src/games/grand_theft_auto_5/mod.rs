@@ -59,6 +59,12 @@ pub const GAME: Game = Game {
     slug: "grand-theft-auto-5",
     contract_version: 1,
     steam_app_ids: &["271590", "3240220"],
+    titles: &[
+        "Grand Theft Auto V",
+        "Grand Theft Auto V Legacy",
+        "Grand Theft Auto V Enhanced",
+        "Grand Theft Auto V: Premium Edition",
+    ],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

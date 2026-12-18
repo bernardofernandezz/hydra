@@ -66,6 +66,7 @@ pub const GAME: Game = Game {
     slug: "resident-evil-requiem",
     contract_version: 1,
     steam_app_ids: &["3764200"],
+    titles: &["Resident Evil Requiem"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

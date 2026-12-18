@@ -80,6 +80,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "mortal-shell-2",
     contract_version: 1,
     steam_app_ids: &["2584270"],
+    titles: &["Mortal Shell II", "Mortal Shell 2"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

@@ -52,6 +52,10 @@ pub const GAME: Game = Game {
     slug: "sekiro",
     contract_version: 1,
     steam_app_ids: &["814380"],
+    titles: &[
+        "Sekiro: Shadows Die Twice",
+        "Sekiro: Shadows Die Twice - GOTY Edition",
+    ],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

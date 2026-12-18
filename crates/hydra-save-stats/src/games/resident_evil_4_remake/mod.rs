@@ -53,6 +53,7 @@ pub const GAME: Game = Game {
     slug: "resident-evil-4-remake",
     contract_version: 1,
     steam_app_ids: &["2050650"],
+    titles: &["Resident Evil 4 Remake"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

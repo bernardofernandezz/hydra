@@ -108,6 +108,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "lego-batman-legacy-of-the-dark-knight",
     contract_version: 1,
     steam_app_ids: &["2215200"],
+    titles: &["LEGO Batman: Legacy of the Dark Knight"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

@@ -63,6 +63,7 @@ pub const GAME: Game = Game {
     slug: "balatro",
     contract_version: 1,
     steam_app_ids: &["2379780"],
+    titles: &["Balatro"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

@@ -52,6 +52,10 @@ pub const GAME: Game = Game {
     slug: "grand-theft-auto-san-andreas-definitive",
     contract_version: 1,
     steam_app_ids: &["1547000"],
+    titles: &[
+        "Grand Theft Auto: San Andreas – The Definitive Edition",
+        "Grand Theft Auto: San Andreas - Definitive Edition",
+    ],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

@@ -62,6 +62,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "the-witcher-3",
     contract_version: 1,
     steam_app_ids: &["292030"],
+    titles: &["The Witcher 3: Wild Hunt"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

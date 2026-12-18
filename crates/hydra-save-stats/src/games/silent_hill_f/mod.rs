@@ -70,6 +70,7 @@ pub const GAME: crate::Game = crate::Game {
     slug: "silent-hill-f",
     contract_version: 1,
     steam_app_ids: &["2947440"],
+    titles: &["SILENT HILL f"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

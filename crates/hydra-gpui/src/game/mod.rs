@@ -35,6 +35,7 @@ pub(crate) mod player_ui;
 mod playtime;
 pub(crate) mod port_tip;
 pub(crate) mod prefetch;
+mod progress;
 pub(crate) mod randomizer;
 mod reviews;
 pub(crate) mod rich;
@@ -481,6 +482,9 @@ pub struct GamePage {
     assets: Option<steam::Assets>,
     stats: Option<data::Stats>,
     hltb: Option<Vec<data::Hltb>>,
+    /// The sidebar's Progress: the summary of this game's local saves
+    /// (progress.rs).
+    save_progress: Option<hydra_save_stats::overview::Overview>,
     /// The viewer is fullscreen, and whether it made the window fullscreen.
     os_fullscreen: bool,
     os_fullscreen_ours: bool,
@@ -632,6 +636,7 @@ impl GamePage {
         page.start_fetching();
         page.fetch_download_options(cx);
         page.fetch_ports(cx);
+        page.watch_save_progress(cx);
         // the watcher's refreshed list for this game
         page.achievement_target = page.achievement_identity();
         crate::services::achievements::viewing(
@@ -782,6 +787,7 @@ impl GamePage {
             assets: None,
             stats: None,
             hltb: None,
+            save_progress: None,
             os_fullscreen: false,
             os_fullscreen_ours: false,
             protondb: None,
@@ -821,6 +827,7 @@ impl GamePage {
             sections: [
                 "pcversions",
                 "achievements",
+                "progress",
                 "leaderboard",
                 "stats",
                 "screenshots",

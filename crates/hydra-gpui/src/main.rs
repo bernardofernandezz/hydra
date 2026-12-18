@@ -394,7 +394,7 @@ fn main() {
             services::achievements::init(cx);
             services::cloud_saves::init();
             services::achievement_export::init();
-            services::save_stats::init();
+            services::save_stats::init(cx);
             services::classics::install(cx);
             services::classics_scan::install(cx);
             // the emulators' RetroAchievements credentials, synced at startup

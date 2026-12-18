@@ -60,6 +60,7 @@ pub const GAME: Game = Game {
     slug: "baldurs-gate-3",
     contract_version: 1,
     steam_app_ids: &["1086940"],
+    titles: &["Baldur's Gate 3"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,

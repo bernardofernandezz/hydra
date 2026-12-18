@@ -47,6 +47,7 @@ pub const GAME: Game = Game {
     slug: "geometry-dash",
     contract_version: 1,
     steam_app_ids: &["322170"],
+    titles: &["Geometry Dash"],
     parse,
     #[cfg(feature = "schemas")]
     schema: crate::schema_of::<Document>,
