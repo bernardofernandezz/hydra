@@ -6,5 +6,11 @@ export const EMULATOR_SYSTEMS: readonly EmulatorSystem[] = [
   "ps3",
   "ps4",
   "psp",
+  "vita",
   "dolphin",
+  "wiiu",
+  "nds",
+  "3ds",
+  "switch",
+  "xbox360",
 ];

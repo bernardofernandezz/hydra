@@ -516,10 +516,12 @@ impl Emulator {
         }
     }
 
-    /// ps1 / ps3 / ps4 none, RetroArch for the RetroArch platforms.
+    /// None for the systems whose emulator has no RetroAchievements login
+    /// here (DuckStation, RPCS3, shadPS4 and the emulators without
+    /// RetroAchievements), RetroArch for the RetroArch platforms.
     pub fn for_system(system: &str) -> Option<Emulator> {
         match system {
-            "ps1" | "ps3" | "ps4" => None,
+            "ps1" | "ps3" | "ps4" | "vita" | "wiiu" | "nds" | "3ds" | "switch" | "xbox360" => None,
             "ps2" => Some(Emulator::Pcsx2),
             "psp" => Some(Emulator::Ppsspp),
             "dolphin" => Some(Emulator::Dolphin),

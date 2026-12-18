@@ -2,7 +2,9 @@
 //! platforms' systems and RetroArch platforms, and the RetroArch cores.
 
 /// The emulator systems, in the settings grid's order.
-pub const SYSTEMS: [&str; 6] = ["ps1", "ps2", "ps3", "ps4", "psp", "dolphin"];
+pub const SYSTEMS: [&str; 12] = [
+    "ps1", "ps2", "ps3", "ps4", "psp", "vita", "dolphin", "wiiu", "nds", "3ds", "switch", "xbox360",
+];
 
 #[derive(Debug)]
 pub struct KnownBinary {
@@ -16,11 +18,14 @@ pub struct KnownBinary {
     pub version_flags: &'static [&'static str],
     /// The platforms ("win32", "linux", "darwin") whose version probe is off.
     pub version_probe_disabled: &'static [&'static str],
+    /// The platforms ("win32", "linux", "darwin") the emulator has no build
+    /// for: the system is hidden there and its games don't launch.
+    pub unsupported_platforms: &'static [&'static str],
     pub rom_extensions: &'static [&'static str],
     pub rom_directory_markers: &'static [&'static str],
 }
 
-pub static KNOWN_BINARIES: [KnownBinary; 6] = [
+pub static KNOWN_BINARIES: [KnownBinary; 12] = [
     KnownBinary {
         system: "ps1",
         binary: "duckstation",
@@ -40,6 +45,7 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &["org.duckstation.DuckStation"],
         version_flags: &["-version"],
         version_probe_disabled: &[],
+        unsupported_platforms: &[],
         rom_extensions: &[
             ".cue", ".bin", ".iso", ".chd", ".pbp", ".img", ".sub", ".ccd", ".mds", ".mdf", ".ecm",
             ".m3u",
@@ -56,6 +62,7 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &["net.pcsx2.PCSX2"],
         version_flags: &["-version"],
         version_probe_disabled: &[],
+        unsupported_platforms: &[],
         rom_extensions: &[
             ".iso", ".chd", ".cso", ".zso", ".gz", ".nrg", ".cue", ".bin", ".mds", ".mdf", ".m3u",
         ],
@@ -71,6 +78,7 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &["net.rpcs3.RPCS3"],
         version_flags: &["--version"],
         version_probe_disabled: &[],
+        unsupported_platforms: &[],
         rom_extensions: &[".iso", ".pkg", ".elf", ".self"],
         rom_directory_markers: &["PS3_GAME", "ps3_game"],
     },
@@ -88,6 +96,7 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &[],
         version_flags: &[],
         version_probe_disabled: &[],
+        unsupported_platforms: &[],
         rom_extensions: &[],
         rom_directory_markers: &[],
     },
@@ -101,8 +110,26 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &["org.ppsspp.PPSSPP"],
         version_flags: &["--version"],
         version_probe_disabled: &["win32"],
+        unsupported_platforms: &[],
         rom_extensions: &[".iso", ".cso", ".chd", ".pbp"],
         rom_directory_markers: &["PSP_GAME", "psp_game"],
+    },
+    // Vita3K installs a game before it runs it: a .vpk or a dumped game
+    // folder (`sce_sys` beside `eboot.bin`) given on the command line is
+    // installed, then booted. Its firmware is the user's own.
+    KnownBinary {
+        system: "vita",
+        binary: "vita3k",
+        display_name: "Vita3K",
+        linux_names: &["Vita3K", "vita3k"],
+        windows_names: &["Vita3K.exe"],
+        macos_bundle_names: &["Vita3K.app"],
+        flatpak_ids: &[],
+        version_flags: &["--version"],
+        version_probe_disabled: &[],
+        unsupported_platforms: &[],
+        rom_extensions: &[".vpk"],
+        rom_directory_markers: &["sce_sys"],
     },
     KnownBinary {
         system: "dolphin",
@@ -115,9 +142,92 @@ pub static KNOWN_BINARIES: [KnownBinary; 6] = [
         flatpak_ids: &["org.DolphinEmu.dolphin-emu"],
         version_flags: &["--version"],
         version_probe_disabled: &[],
+        unsupported_platforms: &[],
         rom_extensions: &[
             ".iso", ".gcm", ".bin", ".rvz", ".wia", ".gcz", ".ciso", ".tgc", ".wbfs", ".wad",
         ],
+        rom_directory_markers: &[],
+    },
+    // Cemu: Wii U disc images, archives, homebrew and a loose title's
+    // `code/*.rpx`. Encrypted images need the user's own keys.
+    KnownBinary {
+        system: "wiiu",
+        binary: "cemu",
+        display_name: "Cemu",
+        linux_names: &["Cemu", "cemu"],
+        windows_names: &["Cemu.exe"],
+        macos_bundle_names: &["Cemu.app"],
+        flatpak_ids: &["info.cemu.Cemu"],
+        version_flags: &["--version"],
+        version_probe_disabled: &[],
+        unsupported_platforms: &[],
+        rom_extensions: &[".wua", ".wud", ".wux", ".wuhb", ".rpx"],
+        rom_directory_markers: &[],
+    },
+    KnownBinary {
+        system: "nds",
+        binary: "melonds",
+        display_name: "melonDS",
+        linux_names: &["melonDS"],
+        windows_names: &["melonDS.exe"],
+        macos_bundle_names: &["melonDS.app"],
+        flatpak_ids: &["net.kuribo64.melonDS"],
+        // melonDS has no version flag
+        version_flags: &[],
+        version_probe_disabled: &[],
+        unsupported_platforms: &[],
+        rom_extensions: &[".nds", ".srl", ".dsi", ".ids"],
+        rom_directory_markers: &[],
+    },
+    // Azahar (Citra's successor). A .cia is installed rather than booted,
+    // so it isn't a ROM here.
+    KnownBinary {
+        system: "3ds",
+        binary: "azahar",
+        display_name: "Azahar",
+        linux_names: &["azahar"],
+        windows_names: &["azahar.exe"],
+        macos_bundle_names: &["Azahar.app"],
+        flatpak_ids: &["org.azahar_emu.Azahar"],
+        version_flags: &["--version"],
+        version_probe_disabled: &[],
+        unsupported_platforms: &[],
+        rom_extensions: &[".3ds", ".cci", ".cxi", ".3dsx", ".zcci", ".zcxi", ".z3dsx"],
+        rom_directory_markers: &[],
+    },
+    // Ryubing's Ryujinx: its builds keep the Ryujinx name. `Ryujinx.sh`
+    // sets the runtime's environment before it starts the binary. Games
+    // need the user's own keys and firmware.
+    KnownBinary {
+        system: "switch",
+        binary: "ryujinx",
+        display_name: "Ryujinx",
+        linux_names: &["Ryujinx.sh", "Ryujinx", "ryujinx"],
+        windows_names: &["Ryujinx.exe"],
+        macos_bundle_names: &["Ryujinx.app"],
+        flatpak_ids: &["app.ryujinx.Ryujinx", "io.github.ryubing.Ryujinx"],
+        // Ryujinx has no version flag
+        version_flags: &[],
+        version_probe_disabled: &[],
+        unsupported_platforms: &[],
+        rom_extensions: &[".xci", ".nsp", ".nro"],
+        rom_directory_markers: &[],
+    },
+    // Xenia Canary: Windows only here (its Linux build is experimental and
+    // Hydra runs no emulator through Wine).
+    KnownBinary {
+        system: "xbox360",
+        binary: "xenia",
+        display_name: "Xenia Canary",
+        linux_names: &[],
+        windows_names: &["xenia_canary.exe"],
+        macos_bundle_names: &[],
+        flatpak_ids: &[],
+        // Xenia has no version flag
+        version_flags: &[],
+        version_probe_disabled: &[],
+        unsupported_platforms: &["linux", "darwin"],
+        rom_extensions: &[".iso", ".xex", ".zar"],
         rom_directory_markers: &[],
     },
 ];
@@ -133,12 +243,39 @@ pub static RETROARCH: KnownBinary = KnownBinary {
     flatpak_ids: &["org.libretro.RetroArch"],
     version_flags: &["--version"],
     version_probe_disabled: &[],
+    unsupported_platforms: &[],
     rom_extensions: &[],
     rom_directory_markers: &[],
 };
 
 pub fn known_binary(system: &str) -> Option<&'static KnownBinary> {
     KNOWN_BINARIES.iter().find(|b| b.system == system)
+}
+
+/// This platform's name: "win32", "linux" or "darwin".
+pub fn current_platform() -> &'static str {
+    if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    }
+}
+
+/// Whether the emulator has a build for the platform.
+pub fn is_supported_on(binary: &KnownBinary, platform: &str) -> bool {
+    !binary.unsupported_platforms.contains(&platform)
+}
+
+/// Whether the system's emulator runs here (an unknown system doesn't).
+pub fn is_system_supported(system: &str) -> bool {
+    known_binary(system).is_some_and(|b| is_supported_on(b, current_platform()))
+}
+
+/// The systems whose emulator runs here, in the settings grid's order.
+pub fn supported_systems() -> impl Iterator<Item = &'static str> {
+    SYSTEMS.into_iter().filter(|s| is_system_supported(s))
 }
 
 pub fn systems_for_binary(binary: &str) -> Vec<&'static str> {
@@ -158,6 +295,12 @@ pub fn binary_label(binary: &str) -> &'static str {
         "shadps4" => "shadPS4",
         "ppsspp" => "PPSSPP",
         "dolphin" => "Dolphin",
+        "vita3k" => "Vita3K",
+        "cemu" => "Cemu",
+        "melonds" => "melonDS",
+        "azahar" => "Azahar",
+        "ryujinx" => "Ryujinx",
+        "xenia" => "Xenia Canary",
         _ => "RetroArch",
     }
 }
@@ -170,7 +313,13 @@ pub fn system_label(system: &str) -> &'static str {
         "ps3" => "PlayStation 3",
         "ps4" => "PlayStation 4",
         "psp" => "PlayStation Portable",
+        "vita" => "PlayStation Vita",
         "dolphin" => "GameCube & Wii",
+        "wiiu" => "Wii U",
+        "nds" => "Nintendo DS",
+        "3ds" => "Nintendo 3DS",
+        "switch" => "Nintendo Switch",
+        "xbox360" => "Xbox 360",
         _ => "RetroArch",
     }
 }
@@ -295,4 +444,117 @@ pub fn is_classics_game_for(platform: Option<&str>, shop: &str, target: &str) ->
         return platform_to_retroarch_platform(platform).is_some();
     }
     platform_to_system(platform) == Some(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_system_has_one_emulator_and_labels() {
+        assert_eq!(SYSTEMS.len(), KNOWN_BINARIES.len());
+        for (system, binary) in SYSTEMS.iter().zip(&KNOWN_BINARIES) {
+            assert_eq!(*system, binary.system, "the grid keeps the table's order");
+            assert_eq!(known_binary(system).map(|b| b.binary), Some(binary.binary));
+            assert_eq!(systems_for_binary(binary.binary), vec![*system]);
+            assert_ne!(system_label(system), "RetroArch", "{system}");
+            assert_eq!(binary_label(binary.binary), binary.display_name);
+        }
+    }
+
+    #[test]
+    fn executables_and_extensions_are_well_formed() {
+        for binary in &KNOWN_BINARIES {
+            let name = binary.binary;
+            assert!(
+                binary.windows_names.iter().all(|n| n.ends_with(".exe")),
+                "{name}"
+            );
+            assert!(
+                binary
+                    .macos_bundle_names
+                    .iter()
+                    .all(|n| n.ends_with(".app")),
+                "{name}"
+            );
+            assert!(
+                binary
+                    .rom_extensions
+                    .iter()
+                    .all(|e| e.starts_with('.') && *e == e.to_lowercase()),
+                "{name}"
+            );
+            // `launch::flatpak_launch` runs only reverse-DNS ids
+            assert!(
+                binary
+                    .flatpak_ids
+                    .iter()
+                    .all(|id| id.split('.').count() >= 3),
+                "{name}"
+            );
+            for platform in binary.unsupported_platforms {
+                assert!(["win32", "linux", "darwin"].contains(platform), "{name}");
+            }
+            // an emulator Hydra looks for here has a name to look for
+            if is_supported_on(binary, "linux") {
+                assert!(!binary.linux_names.is_empty(), "{name}");
+            }
+            if is_supported_on(binary, "win32") {
+                assert!(!binary.windows_names.is_empty(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn xenia_runs_on_windows_only() {
+        let xenia = known_binary("xbox360").unwrap();
+        assert!(is_supported_on(xenia, "win32"));
+        assert!(!is_supported_on(xenia, "linux"));
+        assert!(!is_supported_on(xenia, "darwin"));
+        for system in ["vita", "wiiu", "nds", "3ds", "switch"] {
+            let binary = known_binary(system).unwrap();
+            for platform in ["win32", "linux", "darwin"] {
+                assert!(is_supported_on(binary, platform), "{system} on {platform}");
+            }
+        }
+        assert_eq!(
+            supported_systems().any(|s| s == "xbox360"),
+            cfg!(windows),
+            "Xbox 360 is listed on Windows only"
+        );
+        assert!(!is_system_supported("retroarch"));
+    }
+
+    #[test]
+    fn new_rom_extensions_are_not_retroarch_roms() {
+        for system in ["vita", "wiiu", "nds", "3ds", "switch", "xbox360"] {
+            for ext in known_binary(system).unwrap().rom_extensions {
+                assert_eq!(extension_to_platform(&format!("game{ext}")), None, "{ext}");
+            }
+        }
+        assert_eq!(extension_to_platform("game.gba"), Some("gba"));
+    }
+
+    #[test]
+    fn launchbox_platforms_reach_their_emulator() {
+        let cases = [
+            ("Nintendo 3DS", "azahar"),
+            ("Nintendo DS", "melonds"),
+            ("Nintendo Wii U", "cemu"),
+            ("Sony Playstation Vita", "vita3k"),
+            ("Microsoft Xbox 360", "xenia"),
+            ("Nintendo Switch", "ryujinx"),
+        ];
+        for (platform, binary) in cases {
+            let system = platform_to_system(Some(platform)).unwrap();
+            assert_eq!(known_binary(system).map(|b| b.binary), Some(binary));
+            assert!(is_classics_game_for(Some(platform), "launchbox", system));
+            assert!(!is_classics_game_for(
+                Some(platform),
+                "launchbox",
+                "retroarch"
+            ));
+            assert!(!is_classics_game_for(Some(platform), "steam", system));
+        }
+    }
 }

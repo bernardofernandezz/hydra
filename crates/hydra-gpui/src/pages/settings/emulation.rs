@@ -389,9 +389,8 @@ impl SettingsPage {
     fn emulation_cards(&self) -> Vec<Card> {
         let language = app::i18n().language().to_string();
         let s = &self.emulation;
-        let mut cards: Vec<Card> = known::SYSTEMS
-            .iter()
-            .filter_map(|system| s.configs.get(*system).map(|c| (system, c)))
+        let mut cards: Vec<Card> = known::supported_systems()
+            .filter_map(|system| s.configs.get(system).map(|c| (system, c)))
             .map(|(system, config)| {
                 let emulator = known::known_binary(system)
                     .map(|b| known::binary_label(b.binary))
@@ -406,10 +405,10 @@ impl SettingsPage {
                     config.rom_folders.len(),
                     config.total_files,
                     config.last_scan_at,
-                    s.executables.get(*system).copied().unwrap_or(true),
+                    s.executables.get(system).copied().unwrap_or(true),
                     requirement_of(system),
                     // the card's state before the check resolves: met
-                    s.requirements.get(*system).copied().unwrap_or(true),
+                    s.requirements.get(system).copied().unwrap_or(true),
                     &language,
                 )
             })
@@ -477,11 +476,15 @@ impl SettingsPage {
                 .into_any_element();
         }
         let path = match id {
-            "ps1" => "images/emulation/ps1.png",
-            "ps2" => "images/emulation/ps2.png",
-            "ps3" => "images/emulation/ps3.png",
-            "psp" => "images/emulation/psp.png",
-            _ => "images/emulation/retroarch.png",
+            "ps1" => "images/emulation/ps1.png".to_string(),
+            "ps2" => "images/emulation/ps2.png".to_string(),
+            "ps3" => "images/emulation/ps3.png".to_string(),
+            "psp" => "images/emulation/psp.png".to_string(),
+            // no console art: the emulator's icon
+            system => match known::known_binary(system) {
+                Some(binary) => format!("images/emulators/{}.png", binary.binary),
+                None => "images/emulation/retroarch.png".to_string(),
+            },
         };
         img(path)
             .w(px(140.))

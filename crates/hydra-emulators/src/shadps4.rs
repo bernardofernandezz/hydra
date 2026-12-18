@@ -41,6 +41,7 @@ pub static CORE_BINARY: KnownBinary = KnownBinary {
     flatpak_ids: &[],
     version_flags: &[],
     version_probe_disabled: &[],
+    unsupported_platforms: &[],
     rom_extensions: &[],
     rom_directory_markers: &[],
 };

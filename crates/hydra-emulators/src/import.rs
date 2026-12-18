@@ -224,6 +224,8 @@ pub fn build_disc_list(files: &[(String, String, Option<String>)]) -> Vec<Value>
         .collect()
 }
 
+/// The platform a matched entry without one gets (it maps back to the
+/// system: `known::platform_to_system`).
 fn default_platform(system: &str) -> Option<&'static str> {
     match system {
         "ps1" => Some("PlayStation"),
@@ -231,10 +233,17 @@ fn default_platform(system: &str) -> Option<&'static str> {
         "ps3" => Some("PlayStation 3"),
         "ps4" => Some("PlayStation 4"),
         "psp" => Some("PlayStation Portable"),
+        "vita" => Some("PlayStation Vita"),
+        "wiiu" => Some("Nintendo Wii U"),
+        "nds" => Some("Nintendo DS"),
+        "3ds" => Some("Nintendo 3DS"),
+        "switch" => Some("Nintendo Switch"),
+        "xbox360" => Some("Microsoft Xbox 360"),
         _ => None,
     }
 }
 
+/// The LaunchBox platforms a system's matches may have.
 fn catalogue_platforms(system: &str) -> &'static [&'static str] {
     match system {
         "ps1" => &["Sony Playstation"],
@@ -242,7 +251,14 @@ fn catalogue_platforms(system: &str) -> &'static [&'static str] {
         "ps3" => &["Sony Playstation 3"],
         "ps4" => &["Sony Playstation 4"],
         "psp" => &["Sony PSP"],
-        _ => &["Nintendo GameCube", "Nintendo Wii"],
+        "vita" => &["Sony Playstation Vita"],
+        "dolphin" => &["Nintendo GameCube", "Nintendo Wii"],
+        "wiiu" => &["Nintendo Wii U"],
+        "nds" => &["Nintendo DS"],
+        "3ds" => &["Nintendo 3DS"],
+        "switch" => &["Nintendo Switch"],
+        "xbox360" => &["Microsoft Xbox 360"],
+        _ => &[],
     }
 }
 
@@ -1116,5 +1132,49 @@ pub fn run_launchbox_import(
     ImportResult {
         cancelled: is_cancelled(),
         ..result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_system_has_catalogue_platforms_that_map_back() {
+        for system in known::SYSTEMS {
+            let platforms = catalogue_platforms(system);
+            assert!(!platforms.is_empty(), "{system}");
+            for platform in platforms {
+                assert_eq!(
+                    known::platform_to_system(Some(platform)),
+                    Some(system),
+                    "{platform}"
+                );
+            }
+            if let Some(platform) = default_platform(system) {
+                assert_eq!(
+                    known::platform_to_system(Some(platform)),
+                    Some(system),
+                    "{platform}"
+                );
+            }
+        }
+        assert!(catalogue_platforms("retroarch").is_empty());
+    }
+
+    #[test]
+    fn entries_of_another_platform_do_not_match() {
+        let entry = |platform: &str| json!({ "data": { "platform": platform } });
+        assert!(entry_matches_platform(&entry("Nintendo 3DS"), "3ds"));
+        assert!(!entry_matches_platform(&entry("Nintendo DS"), "3ds"));
+        assert!(!entry_matches_platform(&entry("Nintendo Wii U"), "dolphin"));
+        assert!(!entry_matches_platform(
+            &entry("Nintendo Switch 2"),
+            "switch"
+        ));
+        assert!(entry_matches_platform(
+            &entry("Sony  Playstation  Vita"),
+            "vita"
+        ));
     }
 }

@@ -104,7 +104,13 @@ export const SYSTEM_TO_BINARY: Record<EmulatorSystem, EmulatorBinary> = {
   ps3: "rpcs3",
   ps4: "shadps4",
   psp: "ppsspp",
+  vita: "vita3k",
   dolphin: "dolphin",
+  wiiu: "cemu",
+  nds: "melonds",
+  "3ds": "azahar",
+  switch: "ryujinx",
+  xbox360: "xenia",
 };
 
 export {
@@ -138,7 +144,13 @@ export const CLASSICS_PS_PLATFORM_LABELS: Partial<
   ps3: "PS3",
   ps4: "PS4",
   psp: "PSP",
+  vita: "Vita",
   dolphin: "GC/Wii",
+  wiiu: "Wii U",
+  nds: "DS",
+  "3ds": "3DS",
+  switch: "Switch",
+  xbox360: "X360",
 };
 
 export const resolveClassicsBadge = (
@@ -325,7 +337,10 @@ export const getClassicsLaunchErrorSystem = (
   let message = "";
   if (error instanceof Error) message = error.message;
   else if (typeof error === "string") message = error;
-  return EMULATOR_SYSTEMS.find((system) => message.includes(system));
+  // whole words: "nds" is inside other words
+  return EMULATOR_SYSTEMS.find((system) =>
+    new RegExp(`\\b${system}\\b`).test(message)
+  );
 };
 
 const getPlayTimeDifference = (a: LibraryGame, b: LibraryGame): number => {

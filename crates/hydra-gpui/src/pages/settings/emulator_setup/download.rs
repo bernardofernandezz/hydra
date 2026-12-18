@@ -33,6 +33,12 @@ fn official_website(binary: &str) -> &'static str {
         "shadps4" => "https://shadps4.net/",
         "ppsspp" => "https://www.ppsspp.org/",
         "retroarch" => "https://www.retroarch.com/",
+        "vita3k" => "https://vita3k.org/",
+        "cemu" => "https://cemu.info/",
+        "melonds" => "https://melonds.kuribo64.net/",
+        "azahar" => "https://azahar-emu.org/",
+        "ryujinx" => "https://ryujinx.app/",
+        "xenia" => "https://xenia.jp/",
         _ => "https://dolphin-emu.org/",
     }
 }
