@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::known::KnownBinary;
+use crate::known::{self, KnownBinary, current_platform};
 use crate::paths;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,16 +20,6 @@ pub struct Detection {
 
 fn s(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-fn current_platform() -> &'static str {
-    if cfg!(windows) {
-        "win32"
-    } else if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    }
 }
 
 // ---- macOS app bundles
@@ -769,7 +759,11 @@ pub struct DetectOptions {
     pub download_directories: Vec<PathBuf>,
 }
 
+/// Nothing where the emulator has no build (Xenia off Windows).
 pub fn detect(binary: &KnownBinary, options: &DetectOptions) -> Option<Detection> {
+    if !known::is_supported_on(binary, current_platform()) {
+        return None;
+    }
     let names = executable_names(binary);
     let version = |path: &str| {
         options

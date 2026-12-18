@@ -1,11 +1,34 @@
 import type { GameShop } from "./game.types";
 
-export type EmulatorSystem = "ps1" | "ps2" | "ps3" | "ps4" | "psp" | "dolphin";
+export type EmulatorSystem =
+  | "ps1"
+  | "ps2"
+  | "ps3"
+  | "ps4"
+  | "psp"
+  | "vita"
+  | "dolphin"
+  | "wiiu"
+  | "nds"
+  | "3ds"
+  | "switch"
+  | "xbox360";
 
 export type SkuRegion = "US" | "EU" | "JP" | "KR" | "ASIA";
 
 export type EmulatorBinary =
-  "duckstation" | "pcsx2" | "rpcs3" | "shadps4" | "ppsspp" | "dolphin";
+  | "duckstation"
+  | "pcsx2"
+  | "rpcs3"
+  | "shadps4"
+  | "ppsspp"
+  | "dolphin"
+  | "vita3k"
+  | "cemu"
+  | "melonds"
+  | "azahar"
+  | "ryujinx"
+  | "xenia";
 
 export interface RomFolder {
   id: string;

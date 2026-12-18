@@ -599,6 +599,12 @@ pub fn classics_badge(shop: &str, platform: Option<&str>) -> (Option<&'static st
         Some("ps1") => Some(("PS", 1)),
         Some("dolphin") if squashed.contains("gamecube") => Some(("GC", 5)),
         Some("dolphin") => Some(("Wii", 5)),
+        Some("vita") => Some(("Vita", 8)),
+        Some("wiiu") => Some(("Wii U", 9)),
+        Some("nds") => Some(("DS", 10)),
+        Some("3ds") => Some(("3DS", 11)),
+        Some("switch") => Some(("Switch", 12)),
+        Some("xbox360") => Some(("X360", 13)),
         _ => None,
     };
     if let Some((label, emulator)) = system {

@@ -55,7 +55,7 @@ struct Rom {
 }
 
 pub(super) struct Detail {
-    /// "ps1".."dolphin" | "retroarch"
+    /// one of `known::SYSTEMS` | "retroarch"
     target: String,
     tab: &'static str,
     busy: bool,
@@ -646,7 +646,7 @@ impl SettingsPage {
         section: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(system) = system.filter(|s| known::SYSTEMS.contains(s) || *s == "retroarch")
+        let Some(system) = system.filter(|s| known::is_system_supported(s) || *s == "retroarch")
         else {
             return;
         };

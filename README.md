@@ -47,6 +47,7 @@ Get Hydra for Windows and Linux at [hydralauncher.gg](https://hydralauncher.gg).
 
 - Point Hydra at your ROM folders and get a matched library with covers, metadata and one-click play
 - Works with DuckStation, PCSX2, RPCS3, shadPS4, PPSSPP, Dolphin and RetroArch, and can find or install them for you
+- Also finds and launches Vita3K, Cemu, melonDS, Azahar, Ryujinx (Ryubing) and, on Windows, Xenia Canary
 - Recomps: install community recompiled classics that run natively on PC, then point Hydra to your ROM and play
 
 ### Achievements

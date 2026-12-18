@@ -636,6 +636,8 @@ pub fn prepare_emulator_souvenirs(
         ("ps2" | "ps4", _) => None,
         ("psp", Some(exe)) => create_ppsspp_session(exe),
         ("dolphin", Some(exe)) => create_dolphin_session(exe),
+        // the other systems' emulators keep no achievement log Hydra reads
+        (system, _) if crate::known::known_binary(system).is_some() => None,
         (_, Some(exe)) => create_retroarch_session(db, exe),
         _ => None,
     }

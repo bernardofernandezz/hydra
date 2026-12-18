@@ -114,8 +114,11 @@ fn steps_for(system: &str) -> Vec<&'static str> {
             "scanning",
             "done",
         ],
-        "psp" | "dolphin" => vec!["find_emulator", "rom_folder", "scanning", "done"],
-        _ => vec!["find_emulator", "bios", "rom_folder", "scanning", "done"],
+        "ps1" | "ps2" => vec!["find_emulator", "bios", "rom_folder", "scanning", "done"],
+        // no BIOS or firmware step: the emulators that need keys or
+        // firmware (Cemu, Ryujinx, Vita3K) take the user's own in their
+        // own settings
+        _ => vec!["find_emulator", "rom_folder", "scanning", "done"],
     }
 }
 

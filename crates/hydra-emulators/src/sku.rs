@@ -916,6 +916,66 @@ fn ps4_pkg_title_id(pkg: &Path) -> Option<String> {
         .map(|info| normalize(&info.title_id))
 }
 
+// ---- Nintendo DS and 3DS cartridges
+
+/// An uppercase letter or digit code of `len` bytes at `at`.
+fn ascii_code(data: &[u8], at: usize, len: usize) -> Option<String> {
+    let code = data.get(at..at + len)?;
+    code.iter()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        .then(|| latin1(code))
+}
+
+/// A DS ROM header's game code (0x0C, four characters: "AMCE"); homebrew's
+/// placeholder ("####") is none.
+pub fn nds_game_code(header: &[u8]) -> Option<String> {
+    ascii_code(header, 0x0C, 4)
+}
+
+pub fn nds_rom_game_code(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    nds_game_code(&read_exact_at(&mut file, 0x10, 0)?)
+}
+
+/// What makerom writes when a homebrew title sets none.
+const CTR_PLACEHOLDER_PRODUCT_CODE: &str = "CTR-P-CTAP";
+
+/// An NCCH header's product code (0x150, "CTR-P-AREE"); "NCCH" is at
+/// 0x100. Homebrew's placeholder is none.
+pub fn ncch_product_code(ncch: &[u8]) -> Option<String> {
+    if ncch.get(0x100..0x104)? != b"NCCH" {
+        return None;
+    }
+    let raw = ncch.get(0x150..0x160)?;
+    let end = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+    let code = std::str::from_utf8(&raw[..end]).ok()?.trim();
+    let valid = (code.starts_with("CTR-") || code.starts_with("KTR-"))
+        && code
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-');
+    (valid && code != CTR_PLACEHOLDER_PRODUCT_CODE).then(|| code.to_string())
+}
+
+/// A 3DS image's product code: a cartridge image (.3ds/.cci, an NCSD
+/// whose first partition is the game's NCCH) or an NCCH (.cxi). The
+/// headers aren't encrypted; compressed images (.zcci) and homebrew
+/// (.3dsx) have none to read.
+pub fn ctr_product_code(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let head = read_exact_at(&mut file, 0x200, 0)?;
+    if &head[0x100..0x104] == b"NCCH" {
+        return ncch_product_code(&head);
+    }
+    if &head[0x100..0x104] != b"NCSD" {
+        return None;
+    }
+    // partition 0's offset in media units of 0x200 << flags[6]
+    let units = u32::from_le_bytes(head[0x120..0x124].try_into().ok()?) as u64;
+    let unit_size = 0x200u64.checked_shl(u32::from(head[0x18E]))?;
+    let ncch = read_exact_at(&mut file, 0x200, units.checked_mul(unit_size)?)?;
+    ncch_product_code(&ncch)
+}
+
 pub fn extract_disc_sku(primary: &Path, system: &str) -> Option<String> {
     match system {
         "ps1" | "ps2" => ps12_sku(primary),
@@ -924,9 +984,15 @@ pub fn extract_disc_sku(primary: &Path, system: &str) -> Option<String> {
         "ps4" if primary.to_string_lossy().to_lowercase().ends_with(".pkg") => {
             ps4_pkg_title_id(primary)
         }
-        "ps4" => ps3_title_id(primary),
+        // a Vita folder dump's sce_sys/param.sfo too; a .vpk's title id
+        // comes from its file name ("PCSE00000.vpk")
+        "ps4" | "vita" => ps3_title_id(primary),
         "psp" => psp_disc_id(primary),
         "dolphin" => dolphin_game_id(primary),
+        "nds" => nds_rom_game_code(primary),
+        "3ds" => ctr_product_code(primary),
+        // Wii U, Switch and Xbox 360 images keep their ids encrypted or deep
+        // in their file systems: those games match by nothing yet
         _ => None,
     }
 }
@@ -991,4 +1057,111 @@ pub fn attach_disc_regions(discs: Vec<serde_json::Value>, system: &str) -> Vec<s
         .into_iter()
         .map(|disc| attach_disc_region(disc, system))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file in a fresh temporary folder (removed with the guard).
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, bytes: &[u8]) -> TempFile {
+            let dir = std::env::temp_dir().join(format!(
+                "hydra-sku-test-{}-{}",
+                std::process::id(),
+                name
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(name);
+            fs::write(&path, bytes).unwrap();
+            TempFile(path)
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            if let Some(dir) = self.0.parent() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    fn ncch(product_code: &str) -> Vec<u8> {
+        let mut header = vec![0u8; 0x200];
+        header[0x100..0x104].copy_from_slice(b"NCCH");
+        header[0x150..0x150 + product_code.len()].copy_from_slice(product_code.as_bytes());
+        header
+    }
+
+    #[test]
+    fn nds_game_code_reads_the_header() {
+        let mut header = vec![0u8; 0x200];
+        header[..12].copy_from_slice(b"MARIOKARTDS\0");
+        header[0x0C..0x10].copy_from_slice(b"AMCE");
+        header[0x10..0x12].copy_from_slice(b"01");
+        let rom = TempFile::new("game.nds", &header);
+        assert_eq!(extract_disc_sku(&rom.0, "nds").as_deref(), Some("AMCE"));
+        header[0x0C..0x10].copy_from_slice(b"####");
+        assert_eq!(nds_game_code(&header), None);
+        assert_eq!(nds_game_code(&header[..8]), None);
+    }
+
+    #[test]
+    fn ncch_product_code_skips_placeholders() {
+        assert_eq!(
+            ncch_product_code(&ncch("CTR-P-AREE")).as_deref(),
+            Some("CTR-P-AREE")
+        );
+        assert_eq!(
+            ncch_product_code(&ncch("KTR-P-CB2E")).as_deref(),
+            Some("KTR-P-CB2E")
+        );
+        assert_eq!(ncch_product_code(&ncch("CTR-P-CTAP")), None);
+        assert_eq!(ncch_product_code(&ncch("not a code")), None);
+        let mut no_magic = ncch("CTR-P-AREE");
+        no_magic[0x100] = 0;
+        assert_eq!(ncch_product_code(&no_magic), None);
+    }
+
+    #[test]
+    fn ctr_product_code_follows_the_ncsd_partition() {
+        // NCSD with partition 0 at 2 media units of 0x200 << 1 = 0x800
+        let mut image = vec![0u8; 0x800];
+        image[0x100..0x104].copy_from_slice(b"NCSD");
+        image[0x120..0x124].copy_from_slice(&2u32.to_le_bytes());
+        image[0x18E] = 1;
+        image.extend(ncch("CTR-P-AREE"));
+        let cart = TempFile::new("game.3ds", &image);
+        assert_eq!(
+            extract_disc_sku(&cart.0, "3ds").as_deref(),
+            Some("CTR-P-AREE")
+        );
+        let cxi = TempFile::new("game.cxi", &ncch("CTR-P-AJRE"));
+        assert_eq!(
+            extract_disc_sku(&cxi.0, "3ds").as_deref(),
+            Some("CTR-P-AJRE")
+        );
+        let homebrew = TempFile::new("game.3dsx", b"3DSX");
+        assert_eq!(extract_disc_sku(&homebrew.0, "3ds"), None);
+    }
+
+    #[test]
+    fn vita_title_id_from_the_file_name() {
+        let vpk = TempFile::new("Persona 4 Golden [PCSE00120].vpk", b"PK");
+        assert_eq!(
+            extract_disc_sku(&vpk.0, "vita").as_deref(),
+            Some("PCSE-00120")
+        );
+    }
+
+    #[test]
+    fn systems_without_a_readable_id() {
+        let image = TempFile::new("game.xci", &[0u8; 0x400]);
+        for system in ["wiiu", "switch", "xbox360"] {
+            assert_eq!(extract_disc_sku(&image.0, system), None, "{system}");
+        }
+    }
 }

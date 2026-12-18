@@ -314,13 +314,18 @@ fn game_record(db: &Db, key: &str) -> Option<Map<String, Value>> {
 }
 
 /// The emulator's arguments for a disc (shadPS4's need its launcher:
-/// `crate::shadps4::launch_arguments`).
+/// `crate::shadps4::launch_arguments`): fullscreen, then the game. Vita3K
+/// installs the .vpk or game folder it is given, then boots it.
 pub fn emulator_args(binary: &str, disc: &str) -> Vec<String> {
     let args: &[&str] = match binary {
         "duckstation" | "pcsx2" => &["-batch", "-fullscreen", "--"],
         "rpcs3" => &["--no-gui"],
         "ppsspp" => &["--pause-menu-exit", "--fullscreen"],
         "dolphin" => &["--batch", "--exec"],
+        "azahar" | "melonds" => &["-f"],
+        "cemu" => &["-f", "-g"],
+        "vita3k" => &["-F"],
+        "ryujinx" | "xenia" => &["--fullscreen"],
         _ => &[],
     };
     args.iter()
@@ -853,7 +858,11 @@ pub fn open_classics_game(
             launch_retroarch(db, api, &key, &rom, retroarch)
         });
     }
-    let system = known::platform_to_system(platform).ok_or(LaunchError::PlatformUnknown)?;
+    // a system whose emulator has no build here (Xenia off Windows) has no
+    // emulator to launch
+    let system = known::platform_to_system(platform)
+        .filter(|s| known::is_system_supported(s))
+        .ok_or(LaunchError::PlatformUnknown)?;
     if system == "ps4" {
         if crate::ps4_pkg::job::is_running_for(object_id) {
             return Err(LaunchError::Ps4PkgJobRunning);
@@ -888,4 +897,41 @@ pub fn open_classics_game(
         stop_running_rpcs3(force)?;
     }
     gated(object_id, || launch_classics(db, api, &key, &disc, system))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emulator_args_put_the_game_last() {
+        let disc = "/roms/game";
+        let cases: [(&str, &[&str]); 7] = [
+            ("dolphin", &["--batch", "--exec", disc]),
+            ("azahar", &["-f", disc]),
+            ("melonds", &["-f", disc]),
+            ("cemu", &["-f", "-g", disc]),
+            ("vita3k", &["-F", disc]),
+            ("ryujinx", &["--fullscreen", disc]),
+            ("xenia", &["--fullscreen", disc]),
+        ];
+        for (binary, expected) in cases {
+            assert_eq!(emulator_args(binary, disc), expected, "{binary}");
+        }
+    }
+
+    #[test]
+    fn every_known_emulator_has_arguments() {
+        // shadPS4 boots through its launcher (`crate::shadps4`)
+        for binary in known::KNOWN_BINARIES
+            .iter()
+            .filter(|b| b.binary != "shadps4")
+        {
+            assert!(
+                emulator_args(binary.binary, "game").len() > 1,
+                "{}",
+                binary.binary
+            );
+        }
+    }
 }

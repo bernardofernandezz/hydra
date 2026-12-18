@@ -33,8 +33,11 @@ use crate::big_picture::theme;
 /// The grid's focus region.
 const REGION_ID: &str = "emulation-overview-region";
 
-/// The systems, then RetroArch: the cards in order.
-const SYSTEMS: [&str; 6] = hydra_emulators::known::SYSTEMS;
+/// The systems whose emulator runs here, then RetroArch: the cards in
+/// order.
+fn systems() -> Vec<&'static str> {
+    hydra_emulators::known::supported_systems().collect()
+}
 
 /// A system card's focus id.
 pub fn card_focus_id(system: &str) -> String {
@@ -49,7 +52,13 @@ pub fn system_label(system: &str) -> &'static str {
         "ps3" => "PlayStation 3",
         "ps4" => "PlayStation 4",
         "psp" => "PlayStation Portable",
+        "vita" => "PlayStation Vita",
         "dolphin" => "GameCube & Wii",
+        "wiiu" => "Wii U",
+        "nds" => "Nintendo DS",
+        "3ds" => "Nintendo 3DS",
+        "switch" => "Nintendo Switch",
+        "xbox360" => "Xbox 360",
         _ => "RetroArch",
     }
 }
@@ -63,6 +72,12 @@ pub fn binary_label(binary: &str) -> &'static str {
         "shadps4" => "shadPS4",
         "ppsspp" => "PPSSPP",
         "dolphin" => "Dolphin",
+        "vita3k" => "Vita3K",
+        "cemu" => "Cemu",
+        "melonds" => "melonDS",
+        "azahar" => "Azahar",
+        "ryujinx" => "Ryujinx",
+        "xenia" => "Xenia Canary",
         // RetroArch's detail
         "retroarch" => "RetroArch",
         _ => "",
@@ -88,7 +103,11 @@ fn system_art(system: &str) -> (&'static [u8], f32, f32) {
         "ps4" => (PS4, 1006., 548.),
         "psp" => (icon("ppsspp").unwrap_or_default(), 1280., 1280.),
         "dolphin" => (icon("dolphin").unwrap_or_default(), 256., 256.),
-        _ => (icon("retroarch").unwrap_or_default(), 512., 512.),
+        // the newer systems' art is their emulator's 256px icon
+        system => match hydra_emulators::known::known_binary(system) {
+            Some(binary) => (icon(binary.binary).unwrap_or_default(), 256., 256.),
+            None => (icon("retroarch").unwrap_or_default(), 512., 512.),
+        },
     }
 }
 
@@ -244,10 +263,10 @@ pub fn load(_cx: &mut App) {
             // stale systems: configured without a version (only after a load
             // that found something detected)
             let stale: Vec<String> = if detected {
-                SYSTEMS
-                    .iter()
+                systems()
+                    .into_iter()
                     .filter(|s| {
-                        configs.get(**s).is_some_and(|c| {
+                        configs.get(*s).is_some_and(|c| {
                             c.executable_path.is_some() && c.detected_version.is_none()
                         })
                     })
@@ -763,11 +782,11 @@ pub fn render(state: &EmulationState, width: f32, window: &mut Window) -> AnyEle
         return detail;
     }
 
-    let mut cards: Vec<CardData> = SYSTEMS
-        .iter()
+    let mut cards: Vec<CardData> = systems()
+        .into_iter()
         .map(|system| {
             let c = configs
-                .get(*system)
+                .get(system)
                 .cloned()
                 .unwrap_or_else(|| EmulatorConfig::empty(system));
             CardData {

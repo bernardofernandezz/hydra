@@ -58,7 +58,8 @@ macro_rules! emulators {
 }
 
 /// 1 duckstation, 2 pcsx2, 3 rpcs3, 4 ppsspp, 5 dolphin, 6 retroarch,
-/// 7 shadps4 (index - 1).
+/// 7 shadps4, 8 vita3k, 9 cemu, 10 melonds, 11 azahar, 12 ryujinx,
+/// 13 xenia (index - 1).
 pub static EMULATORS: &[&[u8]] = emulators![
     "duckstation",
     "pcsx2",
@@ -66,7 +67,13 @@ pub static EMULATORS: &[&[u8]] = emulators![
     "ppsspp",
     "dolphin",
     "retroarch",
-    "shadps4"
+    "shadps4",
+    "vita3k",
+    "cemu",
+    "melonds",
+    "azahar",
+    "ryujinx",
+    "xenia"
 ];
 
 pub struct Assets;

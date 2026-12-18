@@ -1,9 +1,9 @@
 //! The games in a ROM folder for one system, with sidecars paired
 //! (.cue + .bin, .ccd + .img, .mds + .mdf), disc folders (PS3_GAME,
-//! PSP_GAME) and images sniffed for the wrong platform. PS4 games are
-//! folder dumps (`eboot.bin` beside `sce_sys`) or game PKGs; their update
-//! overlays are skipped and the other PKGs (updates, add-ons) are reported
-//! as unsupported.
+//! PSP_GAME, a Vita game's sce_sys) and images sniffed for the wrong
+//! platform. PS4 games are folder dumps (`eboot.bin` beside `sce_sys`) or
+//! game PKGs; their update overlays are skipped and the other PKGs
+//! (updates, add-ons) are reported as unsupported.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -228,7 +228,9 @@ fn collect_candidates(
             };
             if kind.is_dir() {
                 if binary.rom_directory_markers.contains(&name.as_str()) {
-                    let launch = if binary.system == "psp" {
+                    // a PSP disc folder (PSP_GAME) and a Vita game folder
+                    // (sce_sys) launch from the folder holding the marker
+                    let launch = if matches!(binary.system, "psp" | "vita") {
                         dir.clone()
                     } else {
                         full
@@ -604,4 +606,74 @@ pub fn collect_files_by_extension(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh temporary folder, removed with the guard.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir =
+                std::env::temp_dir().join(format!("hydra-scan-test-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        fn file(&self, relative: &str) {
+            let path = self.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"data").unwrap();
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scanned_names(root: &TempDir, system: &str) -> Vec<String> {
+        let binary = crate::known::known_binary(system).unwrap();
+        let mut names: Vec<String> = scan_rom_folder(&root.0, binary, true, None, |_| {})
+            .games
+            .into_iter()
+            .map(|g| g.name)
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn vita_games_are_vpks_and_game_folders() {
+        let root = TempDir::new("vita");
+        root.file("PCSE00120/eboot.bin");
+        root.file("PCSE00120/sce_sys/param.sfo");
+        root.file("Gravity Rush.vpk");
+        root.file("notes.txt");
+        assert_eq!(
+            scanned_names(&root, "vita"),
+            ["Gravity Rush.vpk", "PCSE00120"]
+        );
+    }
+
+    #[test]
+    fn each_system_keeps_its_own_files() {
+        let root = TempDir::new("mixed");
+        for file in [
+            "a.nds", "b.3ds", "c.cia", "d.wua", "e.wux", "f.nsp", "g.xci", "h.xex", "i.gba",
+        ] {
+            root.file(file);
+        }
+        assert_eq!(scanned_names(&root, "nds"), ["a.nds"]);
+        // a .cia installs rather than boots
+        assert_eq!(scanned_names(&root, "3ds"), ["b.3ds"]);
+        assert_eq!(scanned_names(&root, "wiiu"), ["d.wua", "e.wux"]);
+        assert_eq!(scanned_names(&root, "switch"), ["f.nsp", "g.xci"]);
+        assert_eq!(scanned_names(&root, "xbox360"), ["h.xex"]);
+    }
 }
