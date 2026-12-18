@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use crate::integrations::{SteamPhase, SteamSync, is_steam_reconnect_required};
 use crate::steam_store_rpc::{self as rpc, StoreRequest};
 use crate::steam_sync::{
-    self as steam, CommunityLogin, SourceAchievement, SourceGame, SteamError, SteamStoreSession,
+    self as steam, AchievementsPage, CommunityLogin, SourceAchievement, SourceGame, SteamError,
+    SteamStoreSession,
 };
 
 pub const INTEGRATION_ENDPOINT: &str = "/profile/integrations/steam";
@@ -401,73 +402,42 @@ impl Run<'_> {
         })
     }
 
-    /// A game's achievements from its Community stats page (XML, else the
-    /// HTML page mapped to the schema).
+    /// A game's achievements from its Community achievements page (the
+    /// embedded data, else the old stats page's XML form, else its HTML rows
+    /// mapped to the schema).
     fn community_achievements(
         &self,
         store_session: &SteamStoreSession,
         session: &CommunitySession,
         steam_app_id: &str,
         load_schema: &dyn Fn() -> Result<Value, SteamError>,
-    ) -> Result<Value, SteamError> {
-        let read_page = |url: &str| -> Result<(String, String), SteamError> {
-            let page = self.signalled(self.steam.community_get(url, session))?;
-            if !(200..300).contains(&page.status) {
-                return Err(SteamError::Http {
-                    status: page.status,
-                    body: Value::String(page.body),
-                    retry_after_seconds: page.retry_after_seconds,
-                });
-            }
-            if steam::is_community_login_url(&page.url) {
-                return Err(SteamError::SessionRequired);
-            }
-            let final_url = if page.url.is_empty() {
-                url.to_string()
-            } else {
-                page.url
-            };
-            Ok((page.body, final_url))
-        };
-        let xml_body = {
-            let (body, url) = read_page(&steam::stats_xml_url(
-                &store_session.steam_id64,
-                steam_app_id,
-            ))?;
-            if steam::is_playerstats_xml(&body) {
-                body
-            } else {
-                match steam::stats_xml_url_for_page(&url) {
-                    Some(redirected) if redirected != url => read_page(&redirected)?.0,
-                    _ => body,
-                }
-            }
-        };
-        if steam::is_playerstats_xml(&xml_body) && !steam::is_private_stats_xml(&xml_body) {
-            return Ok(steam::parse_achievements_xml(&xml_body));
+    ) -> Result<AchievementsPage, SteamError> {
+        let url = steam::achievements_page_url(&store_session.steam_id64, steam_app_id);
+        let page = self.signalled(self.steam.community_get(&url, session))?;
+        if !(200..300).contains(&page.status) {
+            return Err(SteamError::Http {
+                status: page.status,
+                body: Value::String(page.body),
+                retry_after_seconds: page.retry_after_seconds,
+            });
+        }
+        if steam::is_community_login_url(&page.url) {
+            return Err(SteamError::SessionRequired);
+        }
+        let found = steam::parse_achievements_page(&page.body, steam_app_id);
+        if found != AchievementsPage::Unrecognized {
+            return Ok(found);
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let map_unlocks = |html: &str| -> Result<Option<Value>, SteamError> {
-            let unlocks =
-                steam::parse_achievement_html(html, session.time_zone_offset_seconds, now);
-            if unlocks.is_empty() {
-                return Ok(None);
-            }
-            let schema = steam::parse_achievement_schema(&load_schema()?);
-            Ok(Some(steam::map_html_to_playerstats(&unlocks, &schema)))
-        };
-        let (profile_html, _) = read_page(&steam::stats_html_url(
-            &store_session.steam_id64,
-            steam_app_id,
-        ))?;
-        if let Some(found) = map_unlocks(&profile_html)? {
-            return Ok(found);
+        let unlocks =
+            steam::parse_achievement_html(&page.body, session.time_zone_offset_seconds, now);
+        if unlocks.is_empty() {
+            return Ok(AchievementsPage::Unrecognized);
         }
-        let (owner_html, _) = read_page(&steam::owner_stats_html_url(steam_app_id))?;
-        if let Some(found) = map_unlocks(&owner_html)? {
-            return Ok(found);
-        }
-        Ok(json!({ "playerstats": { "achievements": [] } }))
+        let schema = steam::parse_achievement_schema(&load_schema()?);
+        Ok(AchievementsPage::Read(steam::map_html_to_playerstats(
+            &unlocks, &schema,
+        )))
     }
 
     /// The games' achievements, eight games at a time. A game's failure skips
@@ -485,6 +455,7 @@ impl Run<'_> {
         let next = AtomicUsize::new(0);
         let processed = AtomicUsize::new(0);
         let rate_limited = AtomicBool::new(false);
+        let unrecognized = AtomicUsize::new(0);
         let run_gone = AtomicBool::new(false);
         let fatal: Mutex<Option<SteamError>> = Mutex::new(None);
         let total = games.len();
@@ -530,7 +501,7 @@ impl Run<'_> {
                     *schema.lock().unwrap_or_else(|e| e.into_inner()) = Some(payload.clone());
                     Ok(payload)
                 };
-                let response = if scrape {
+                let page = if scrape {
                     self.with_retry(&format!("achievements {}", game.steam_app_id), || {
                         self.community_achievements(
                             store_session,
@@ -540,7 +511,27 @@ impl Run<'_> {
                         )
                     })?
                 } else {
-                    json!({ "achievements": [] })
+                    AchievementsPage::Read(json!({ "achievements": [] }))
+                };
+                // A page read as nothing leaves the game's achievements out of
+                // the snapshot, so they are not replaced by an empty list.
+                let response = match page {
+                    AchievementsPage::Read(response) => Some(response),
+                    AchievementsPage::Hidden => {
+                        self.log(&format!(
+                            "Achievements hidden for {} {} (private game details); not synced",
+                            game.steam_app_id, game.name
+                        ));
+                        None
+                    }
+                    AchievementsPage::Unrecognized => {
+                        unrecognized.fetch_add(1, Ordering::SeqCst);
+                        self.log(&format!(
+                            "Achievements page not recognised for {} {}; not synced",
+                            game.steam_app_id, game.name
+                        ));
+                        None
+                    }
                 };
                 if schema.lock().unwrap_or_else(|e| e.into_inner()).is_none()
                     && let Err(error) = load_schema()
@@ -550,7 +541,10 @@ impl Run<'_> {
                         game.steam_app_id, game.name
                     ));
                 }
-                let achievements = steam::parse_source_achievements(&response);
+                let achievements = response
+                    .as_ref()
+                    .map(steam::parse_source_achievements)
+                    .unwrap_or_default();
                 let catalogue = schema
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -590,7 +584,7 @@ impl Run<'_> {
                     schema_count as u64,
                     unlocked as u64,
                 );
-                set(Some(achievements));
+                set(response.is_some().then_some(achievements));
                 Ok(())
             })();
             let result = match outcome {
@@ -704,6 +698,12 @@ impl Run<'_> {
         }
         if rate_limited.load(Ordering::SeqCst) {
             return Err(SteamError::RateLimited);
+        }
+        let unrecognized = unrecognized.into_inner();
+        if unrecognized > 0 {
+            self.log(&format!(
+                "Steam achievements pages not recognised for {unrecognized} of {total} games; their achievements were not synced"
+            ));
         }
         Ok(results.into_inner().unwrap_or_else(|e| e.into_inner()))
     }
