@@ -1,8 +1,8 @@
 name: Build (Hydra)
 
-# Every pull request and every push to main lints Hydra (rustfmt, clippy) and
-# builds its Windows zip and Linux AppImage and deb with tools/package/
-# (release builds), uploads
+# Every pull request and every push to main lints and tests Hydra (rustfmt,
+# clippy, cargo test) and builds its Windows zip and Linux AppImage and deb
+# with tools/package/ (release builds), uploads
 # them to the builds bucket on R2 and posts them to Discord. They're also
 # kept as this run's artifacts; only the newest set is kept (the Free plan's
 # 500 MB of artifact storage holds about one), so the prune job deletes older
@@ -132,10 +132,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Something to build: $code; the web app: $web; save-stats schemas: $save_stats"
 
-  # rustfmt and clippy; Hydra has no tests. A release skips it: its commit was
-  # linted on main.
+  # rustfmt, clippy and the workspace's tests (Linux only: the tests behind
+  # cfg(windows) don't run here). A release skips it: its commit was linted and
+  # tested on main.
   lint:
-    name: Lint
+    name: Lint and test
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.workflow != 'Release (Hydra)'
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -184,6 +185,10 @@ jobs:
       - name: Clippy (save-stats schemas)
         if: github.event_name != 'pull_request' || needs.changes.outputs.save_stats == 'true'
         run: cargo clippy --locked -p hydra-save-stats --features schemas --all-targets
+
+      # after clippy, so a lint error fails the job before the test build
+      - name: Test
+        run: cargo test --locked --workspace
 
   windows:
     name: Windows zip
@@ -740,7 +745,7 @@ jobs:
             lint_needed=false
             web_needed=false
           fi
-          check Lint "$LINT" "$lint_needed"
+          check "Lint and test" "$LINT" "$lint_needed"
           check "Windows zip" "$WINDOWS" "$CODE"
           check "Linux AppImage and deb" "$LINUX" "$CODE"
           check "Web app" "$WEB" "$web_needed"
