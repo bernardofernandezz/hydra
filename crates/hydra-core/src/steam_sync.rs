@@ -3,7 +3,7 @@
 //!
 //! The errors, the retry policy, the store session and the Community login,
 //! owned games and achievements, family sharing and playtime, the snapshot
-//! and its chunks, and the Community stats pages.
+//! and its chunks, and the Community achievements pages.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -982,7 +982,7 @@ pub fn snapshot_unlocked_count(snapshot: &Value) -> usize {
         .sum()
 }
 
-// ---- Community stats pages -----------------------------------------------------------
+// ---- Community achievements pages ----------------------------------------------------
 
 pub const COMMUNITY_ORIGIN: &str = "https://steamcommunity.com";
 
@@ -1375,29 +1375,132 @@ pub fn map_html_to_playerstats(unlocks: &[HtmlUnlock], schema: &[SchemaItem]) ->
     playerstats(achievements)
 }
 
-pub fn stats_xml_url(steam_id64: &str, steam_app_id: &str) -> String {
-    format!("{COMMUNITY_ORIGIN}/profiles/{steam_id64}/stats/{steam_app_id}/?xml=1")
+/// What a game's Community achievements page says about the player.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AchievementsPage {
+    /// The player's achievements, as a `playerstats` answer.
+    Read(Value),
+    /// A page Steam serves, but without the player's achievements (the
+    /// profile's game details are private).
+    Hidden,
+    /// No page shape this parser knows: Steam changed it again.
+    Unrecognized,
 }
 
-pub fn stats_html_url(steam_id64: &str, steam_app_id: &str) -> String {
-    format!("{COMMUNITY_ORIGIN}/profiles/{steam_id64}/stats/{steam_app_id}/achievements?l=english")
-}
-
-/// The signed-in account's stats page for a game.
-pub fn owner_stats_html_url(steam_app_id: &str) -> String {
-    format!("{COMMUNITY_ORIGIN}/my/stats/{steam_app_id}")
-}
-
-/// The XML form of a page Steam redirected to (vanity URLs).
-pub fn stats_xml_url_for_page(page_url: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(page_url).ok()?;
-    url.set_query(Some("xml=1"));
-    url.set_fragment(None);
-    if !url.path().ends_with('/') {
-        let path = format!("{}/", url.path());
-        url.set_path(&path);
+/// The dehydrated React Query state a server-rendered Community page embeds
+/// in `<script id="valve-ssr-data">`.
+fn ssr_query_data(html: &str) -> Option<Value> {
+    static SCRIPT: OnceLock<Regex> = OnceLock::new();
+    let script = SCRIPT.get_or_init(|| {
+        Regex::new(r#"(?is)<script\b[^>]*\bid\s*=\s*["']valve-ssr-data["'][^>]*>(.*?)</script>"#)
+            .expect("valid")
+    });
+    let body = script.captures(html)?.get(1)?.as_str();
+    let data: Value = serde_json::from_str(body).ok()?;
+    match data.pointer("/renderContext/queryData")? {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        value @ Value::Object(_) => Some(value.clone()),
+        _ => None,
     }
-    Some(url.to_string())
+}
+
+/// The data of the `["achievements", <appid>, <kind>, ...]` query.
+fn ssr_achievement_query<'a>(
+    queries: &'a [Value],
+    steam_app_id: &str,
+    kind: &str,
+) -> Option<&'a Obj> {
+    queries
+        .iter()
+        .find(|query| {
+            query
+                .get("queryKey")
+                .and_then(Value::as_array)
+                .is_some_and(|key| {
+                    key.first().and_then(Value::as_str) == Some("achievements")
+                        && as_trimmed_string(key.get(1)) == steam_app_id
+                        && key.get(2).and_then(Value::as_str) == Some(kind)
+                })
+        })?
+        .pointer("/state/data")?
+        .as_object()
+}
+
+/// The achievements in a page's embedded data: the player's unlocks
+/// (`user_achievements`, by `internal_key`) named by the schema
+/// (`schema_v2`, `internal_key` to `api_name`). The page's HTML lists only
+/// part of them.
+fn parse_ssr_achievements(html: &str, steam_app_id: &str) -> Option<AchievementsPage> {
+    let query_data = ssr_query_data(html)?;
+    let queries = query_data.get("queries")?.as_array()?;
+    let user = ssr_achievement_query(queries, steam_app_id, "user_achievements")?;
+    let schema = ssr_achievement_query(queries, steam_app_id, "schema_v2")?;
+    // Unlocked: `{ internal_key, unlocked: true, unlock_time }`; locked with
+    // progress: `{ internal_key, progress }`; other locked ones are absent.
+    let unlocks: HashMap<String, &Obj> = user
+        .get("achievements")?
+        .as_object()?
+        .values()
+        .filter_map(Value::as_object)
+        .map(|entry| (as_trimmed_string(entry.get("internal_key")), entry))
+        .collect();
+    let achievements: Vec<Value> = schema
+        .get("groups")?
+        .as_array()?
+        .iter()
+        .filter_map(|group| group.get("achievements")?.as_array())
+        .flatten()
+        .filter_map(|item| {
+            let key = as_trimmed_string(item.get("internal_key"));
+            let apiname = as_trimmed_string(item.get("api_name"));
+            if key.is_empty() || apiname.is_empty() {
+                return None;
+            }
+            let unlock = unlocks
+                .get(&key)
+                .filter(|entry| entry.get("unlocked") == Some(&Value::Bool(true)));
+            Some(json!({
+                "apiname": apiname,
+                "achieved": if unlock.is_some() { 1 } else { 0 },
+                "unlocktime": unlock
+                    .and_then(|entry| read_non_negative_int(entry.get("unlock_time")))
+                    .unwrap_or(0),
+            }))
+        })
+        .collect();
+    // A hidden player's data is empty with no schema hash; a game without
+    // achievements has an empty schema as well.
+    let hidden = unlocks.is_empty()
+        && read_non_negative_int(user.get("schema_hash")).unwrap_or(0) == 0
+        && !achievements.is_empty();
+    Some(if hidden {
+        AchievementsPage::Hidden
+    } else {
+        AchievementsPage::Read(playerstats(achievements))
+    })
+}
+
+/// A game's achievements page: the embedded data of `/achievements/<appid>`,
+/// else the old stats page's XML form. The old page's HTML rows need the
+/// schema, so [`parse_achievement_html`] reads them apart.
+pub fn parse_achievements_page(body: &str, steam_app_id: &str) -> AchievementsPage {
+    if let Some(page) = parse_ssr_achievements(body, steam_app_id) {
+        return page;
+    }
+    if is_playerstats_xml(body) {
+        return if is_private_stats_xml(body) {
+            AchievementsPage::Hidden
+        } else {
+            AchievementsPage::Read(parse_achievements_xml(body))
+        };
+    }
+    AchievementsPage::Unrecognized
+}
+
+/// A player's achievements page for a game (the old `/stats/<appid>` pages
+/// redirect there).
+pub fn achievements_page_url(steam_id64: &str, steam_app_id: &str) -> String {
+    format!("{COMMUNITY_ORIGIN}/profiles/{steam_id64}/achievements/{steam_app_id}?l=english")
 }
 
 /// An achievement icon's URL on Steam's CDN.
@@ -1444,4 +1547,192 @@ pub fn catalogue_from_schema(steam_app_id: &str, payload: &Value) -> Vec<Value> 
             Value::Object(entry)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEAM_ID: &str = "76561190000000001";
+
+    /// An `/achievements/<appid>` page trimmed to what the parser reads: the
+    /// embedded data, with `queryData` as a JSON string as Steam serves it.
+    fn achievements_page(app_id: u64, user: Value, schema_size: u64) -> String {
+        let schema = json!({
+            "appid": app_id,
+            "language": "english",
+            "groups": [{
+                "id": 0,
+                "name": "",
+                "achievements": (1..=schema_size)
+                    .map(|key| json!({
+                        "internal_key": key,
+                        "api_name": format!("ACH_{key}"),
+                        "name": format!("Achievement {key}"),
+                        "icon_achieved": format!("ach_{key}.jpg"),
+                    }))
+                    .collect::<Vec<_>>(),
+            }],
+        });
+        let query = |key: Value, data: Value| {
+            json!({
+                "queryKey": key,
+                "queryHash": key.to_string(),
+                "state": { "data": data, "status": "success" },
+            })
+        };
+        let query_data = json!({
+            "mutations": [],
+            "queries": [
+                query(json!(["AOWarningCookie"]), Value::Null),
+                query(json!(["achievements", app_id, "user_achievements", STEAM_ID]), user),
+                query(json!(["achievements", app_id, "schema_v2"]), schema),
+            ],
+        });
+        let ssr = json!({
+            "route": "/profiles/:steamid/achievements/:appid",
+            "renderContext": { "queryData": query_data.to_string() },
+        });
+        format!(
+            r#"<!DOCTYPE html><html lang="en"><body><div id="root"><h1>Player</h1></div><script type="application/json" id="valve-ssr-data" nonce="n">{ssr}</script></body></html>"#
+        )
+    }
+
+    fn user_achievements(app_id: u64, entries: Vec<Value>, schema_hash: u64) -> Value {
+        let achievements: Obj = entries
+            .into_iter()
+            .map(|entry| (entry["internal_key"].to_string(), entry))
+            .collect();
+        json!({
+            "appid": app_id,
+            "steamid": STEAM_ID,
+            "achievements": achievements,
+            "groups": if schema_hash == 0 { json!({}) } else { json!({ "0": { "groupid": 0 } }) },
+            "schema_hash": schema_hash,
+        })
+    }
+
+    fn read(page: AchievementsPage) -> Vec<SourceAchievement> {
+        match page {
+            AchievementsPage::Read(payload) => parse_source_achievements(&payload),
+            other => panic!("expected achievements, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reads_every_unlock_from_the_embedded_data() {
+        // 14 unlocked of 20, more than the 12 the page's HTML used to show,
+        // one locked with progress and one unlocked entry the schema lacks.
+        let mut entries: Vec<Value> = (1..=14)
+            .map(|key| {
+                json!({ "internal_key": key, "unlocked": true, "unlock_time": 1_400_000_000 + key })
+            })
+            .collect();
+        entries.push(json!({ "internal_key": 15, "progress": 3 }));
+        entries.push(json!({ "internal_key": 99, "unlocked": true, "unlock_time": 1 }));
+        let html = achievements_page(620, user_achievements(620, entries, 123), 20);
+
+        let achievements = read(parse_achievements_page(&html, "620"));
+
+        assert_eq!(achievements.len(), 20);
+        let unlocked: Vec<_> = achievements.iter().filter(|a| a.unlocked).collect();
+        assert_eq!(unlocked.len(), 14);
+        assert_eq!(
+            achievements[0],
+            SourceAchievement {
+                name: "ACH_1".into(),
+                unlocked: true,
+                unlock_time: Some("2014-05-13T16:53:21.000Z".into()),
+            }
+        );
+        assert_eq!(
+            achievements[14],
+            SourceAchievement {
+                name: "ACH_15".into(),
+                unlocked: false,
+                unlock_time: None,
+            }
+        );
+        assert_eq!(snapshot_achievements(&achievements).len(), 14);
+    }
+
+    #[test]
+    fn reads_a_game_with_only_locked_achievements() {
+        let user = user_achievements(440, vec![json!({ "internal_key": 2, "progress": 5 })], 123);
+        let html = achievements_page(440, user, 3);
+
+        let achievements = read(parse_achievements_page(&html, "440"));
+
+        assert_eq!(achievements.len(), 3);
+        assert!(achievements.iter().all(|a| !a.unlocked));
+        assert!(snapshot_achievements(&achievements).is_empty());
+    }
+
+    #[test]
+    fn reads_a_game_without_achievements() {
+        let html = achievements_page(70, user_achievements(70, Vec::new(), 0), 0);
+
+        assert!(read(parse_achievements_page(&html, "70")).is_empty());
+    }
+
+    #[test]
+    fn tells_hidden_achievements_apart() {
+        let html = achievements_page(620, user_achievements(620, Vec::new(), 0), 5);
+
+        assert_eq!(
+            parse_achievements_page(&html, "620"),
+            AchievementsPage::Hidden
+        );
+    }
+
+    #[test]
+    fn does_not_read_an_unknown_page_as_no_achievements() {
+        let other_app = achievements_page(
+            620,
+            user_achievements(
+                620,
+                vec![json!({ "internal_key": 1, "unlocked": true, "unlock_time": 1 })],
+                123,
+            ),
+            1,
+        );
+        let pages = [
+            "<!DOCTYPE html><html><body><div class=\"achievements\">Unlocked 25 May 2014, 08:44</div></body></html>".to_string(),
+            r#"<script type="application/json" id="valve-ssr-data">{"route":"/x","renderContext":{"queryData":"{\"queries\":[]}"}}</script>"#.to_string(),
+            r#"<script type="application/json" id="valve-ssr-data">not json</script>"#.to_string(),
+            other_app,
+        ];
+        for page in pages {
+            assert_eq!(
+                parse_achievements_page(&page, "440"),
+                AchievementsPage::Unrecognized,
+                "{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn still_reads_the_old_xml_form() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?><playerstats><privacyState>public</privacyState><achievements>
+<achievement closed="1"><apiname><![CDATA[ACH_1]]></apiname><unlockTimestamp>1400000001</unlockTimestamp></achievement>
+<achievement closed="0"><apiname><![CDATA[ACH_2]]></apiname></achievement>
+</achievements></playerstats>"#;
+        let private = "<playerstats><privacyState>private</privacyState></playerstats>";
+
+        let achievements = read(parse_achievements_page(xml, "620"));
+        assert_eq!(achievements.len(), 2);
+        assert!(achievements[0].unlocked && !achievements[1].unlocked);
+        assert_eq!(
+            parse_achievements_page(private, "620"),
+            AchievementsPage::Hidden
+        );
+    }
+
+    #[test]
+    fn points_at_the_new_achievements_page() {
+        assert_eq!(
+            achievements_page_url(STEAM_ID, "620"),
+            "https://steamcommunity.com/profiles/76561190000000001/achievements/620?l=english"
+        );
+    }
 }
