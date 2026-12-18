@@ -487,7 +487,7 @@ impl Walk {
                     if let Some(names) = NAME_LIST_KEYS
                         .iter()
                         .find_map(|k| inner.get(*k))
-                        .and_then(|names| list_names(names))
+                        .and_then(list_names)
                     {
                         self.push_list(depth, label_key, names);
                     }

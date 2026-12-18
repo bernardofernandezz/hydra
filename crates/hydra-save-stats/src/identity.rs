@@ -3,6 +3,8 @@
 //! catalogue links it to, and only when the catalogue links none, by its
 //! title.
 
+use serde_json::Value;
+
 use crate::{Game, games};
 
 /// Shops whose games may be matched by title. Steam has its app id; a
@@ -21,6 +23,27 @@ pub struct GameIdentity<'a> {
     pub catalogue_steam_app_id: Option<&'a str>,
     /// The game's title in the library.
     pub title: Option<&'a str>,
+}
+
+impl<'a> GameIdentity<'a> {
+    /// A game with what its library row (`!games!shop:objectId`) knows: the
+    /// catalogue game (`catalogueGame`, when on Steam) and the `title`.
+    pub fn from_library_row(shop: &'a str, object_id: &'a str, row: Option<&'a Value>) -> Self {
+        fn text<'v>(value: Option<&'v Value>, key: &str) -> Option<&'v str> {
+            value
+                .and_then(|value| value.get(key))
+                .and_then(Value::as_str)
+        }
+        let catalogue = row.and_then(|row| row.get("catalogueGame"));
+        GameIdentity {
+            shop,
+            object_id,
+            catalogue_steam_app_id: (text(catalogue, "shop") == Some("steam"))
+                .then(|| text(catalogue, "objectId"))
+                .flatten(),
+            title: text(row, "title"),
+        }
+    }
 }
 
 /// The parser of a library game: by Steam app id for a Steam game, else by
@@ -200,6 +223,28 @@ mod tests {
         assert_eq!(title("launchbox", "God of War"), None);
         // Unknown shops don't either.
         assert_eq!(title("hydra", "Cyberpunk 2077"), None);
+    }
+
+    #[cfg(all(feature = "cyberpunk-2077", feature = "elden-ring"))]
+    #[test]
+    fn library_rows() {
+        let slug = |shop, row: serde_json::Value| {
+            find_game_for(&GameIdentity::from_library_row(shop, "id", Some(&row))).map(|g| g.slug)
+        };
+        let linked = serde_json::json!({
+            "title": "ELDEN RING",
+            "catalogueGame": { "shop": "steam", "objectId": "1091500" }
+        });
+        assert_eq!(slug("epic", linked), Some("cyberpunk-2077"));
+        // A catalogue game on another shop is no Steam link: the title decides.
+        let unlinked = serde_json::json!({
+            "title": "ELDEN RING",
+            "catalogueGame": { "shop": "epic", "objectId": "1091500" }
+        });
+        assert_eq!(slug("epic", unlinked), Some("elden-ring"));
+        assert_eq!(slug("custom", serde_json::json!({ "title": 7 })), None);
+        let identity = GameIdentity::from_library_row("custom", "id", None);
+        assert!(find_game_for(&identity).is_none());
     }
 
     /// Bare names a remake shares with its original match neither.
