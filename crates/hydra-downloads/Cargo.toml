@@ -39,3 +39,7 @@ ua_generator = { version = "0.5.91", default-features = false }
 # FILE_BASIC_INFO.ChangeTime: the change time that completion receipts
 # keep.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+# The tests build reqwest clients, which need a crypto provider installed.
+rustls.workspace = true

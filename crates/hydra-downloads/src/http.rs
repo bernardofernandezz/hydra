@@ -8,7 +8,9 @@
 //!   the file didn't change.
 //! - Large files with a strong validator download as 8 MiB byte ranges over
 //!   4 connections; the saved ranges are checkpointed every second
-//!   ([`crate::range_state`]) so a pause or crash resumes them.
+//!   ([`crate::range_state`]) so a pause or crash resumes them. A range the
+//!   server refuses or whose connection drops is retried alone, from its
+//!   first missing byte, while the other connections keep going.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -44,6 +46,9 @@ pub const PARALLEL_RANGE_SIZE: u64 = 8 * 1024 * 1024;
 pub const PARALLEL_RANGE_COUNT: usize = 4;
 pub const MAX_PARALLEL_RANGE_SIZE: u64 = 256 * 1024 * 1024;
 const PARALLEL_RANGE_FAILURE_LIMIT: u32 = 2;
+/// Retries of one byte range whose connection dropped, while the other
+/// ranges keep downloading.
+const MAX_RANGE_RETRY_ATTEMPTS: u32 = 4;
 const MAX_PARALLEL_CONNECTIONS: usize = 16;
 const RANGE_CHECKPOINT_INTERVAL: Duration = Duration::from_millis(1000);
 const STALE_SPEED_AFTER: Duration = Duration::from_millis(3000);
@@ -1777,7 +1782,7 @@ impl HttpDownloader {
                         let Some(&(start, end)) = shared.jobs.get(index) else {
                             return Ok(());
                         };
-                        this.run_range_retrying_refusals(&shared, start, end, &token, &throttle)
+                        this.run_range_with_retry(&shared, start, end, &token, &throttle)
                             .await?;
                     }
                 });
@@ -1815,7 +1820,13 @@ impl HttpDownloader {
         Ok(complete)
     }
 
-    async fn run_range_retrying_refusals(
+    /// Downloads one byte range, retrying only this range when the server
+    /// refuses it (408/429/5xx, honouring Retry-After) or its connection
+    /// drops, so the other connections keep downloading meanwhile. A retry
+    /// asks for the bytes this range has not written yet. The error reaches
+    /// the whole download only once the range keeps failing without making
+    /// progress.
+    async fn run_range_with_retry(
         &self,
         shared: &RangeShared,
         start: u64,
@@ -1823,11 +1834,26 @@ impl HttpDownloader {
         token: &CancellationToken,
         throttle: &Throttle,
     ) -> Result<(), Fail> {
+        let mut received = 0;
         let mut refused = 0;
+        let mut dropped = 0;
         loop {
-            match self.run_range(shared, start, end, token, throttle).await {
-                Err(Fail::RangeStatus { code, retry_after })
-                    if is_retryable_status(code) && refused < MAX_STATUS_RETRY_ATTEMPTS =>
+            let before = received;
+            let error = match self
+                .run_range(shared, start, end, &mut received, token, throttle)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            };
+            if received > before {
+                // data flowed, so the next attempt starts with a fresh budget
+                refused = 0;
+                dropped = 0;
+            }
+            let delay = match &error {
+                Fail::RangeStatus { code, retry_after }
+                    if is_retryable_status(*code) && refused < MAX_STATUS_RETRY_ATTEMPTS =>
                 {
                     refused += 1;
                     let backoff = Duration::from_millis(INITIAL_RETRY_DELAY_MS << (refused - 1));
@@ -1837,32 +1863,49 @@ impl HttpDownloader {
                         "[JsHttpDownloader] Range {start}-{end} refused (HTTP {code}). Retry {refused}/{MAX_STATUS_RETRY_ATTEMPTS} in {}ms; other ranges continue",
                         delay.as_millis()
                     );
-                    tokio::select! {
-                        _ = tokio::time::sleep(delay) => {}
-                        _ = token.cancelled() => return Err(Fail::Aborted),
-                    }
+                    delay
                 }
-                result => return result,
+                Fail::Retryable(message) if dropped < MAX_RANGE_RETRY_ATTEMPTS => {
+                    dropped += 1;
+                    let delay = Duration::from_millis(
+                        (INITIAL_RETRY_DELAY_MS << (dropped - 1)).min(MAX_RETRY_DELAY_MS),
+                    );
+                    log::info!(
+                        "[JsHttpDownloader] Range {start}-{end} failed at byte {} ({message}). Retry {dropped}/{MAX_RANGE_RETRY_ATTEMPTS} in {}ms; other ranges continue",
+                        start + received,
+                        delay.as_millis()
+                    );
+                    delay
+                }
+                _ => return Err(error),
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = token.cancelled() => return Err(Fail::Aborted),
             }
         }
     }
 
+    /// Downloads `start..=end` from `start + received`, adding each chunk it
+    /// writes to `received`.
     async fn run_range(
         &self,
         shared: &RangeShared,
         start: u64,
         end: u64,
+        received: &mut u64,
         token: &CancellationToken,
         throttle: &Throttle,
     ) -> Result<(), Fail> {
         if token.is_cancelled() {
             return Err(Fail::Aborted);
         }
+        let from = start + *received;
         let first = {
             let mut first = shared.first.lock().unwrap();
             let matches = first
                 .as_ref()
-                .is_some_and(|f| range_total(f, start, end) == Some(shared.total));
+                .is_some_and(|f| range_total(f, from, end) == Some(shared.total));
             if matches { first.take() } else { None }
         };
         let mut response = match first {
@@ -1871,7 +1914,7 @@ impl HttpDownloader {
                 let mut headers = shared.headers.clone();
                 headers.insert(
                     "range",
-                    HeaderValue::from_str(&format!("bytes={start}-{end}")).unwrap(),
+                    HeaderValue::from_str(&format!("bytes={from}-{end}")).unwrap(),
                 );
                 headers.insert(
                     "if-range",
@@ -1889,7 +1932,7 @@ impl HttpDownloader {
                 sent?
             }
         };
-        if range_total(&response, start, end) != Some(shared.total)
+        if range_total(&response, from, end) != Some(shared.total)
             || strong_validator(&response).as_deref() != Some(shared.validator.as_str())
         {
             if response.status().as_u16() >= 400 {
@@ -1903,7 +1946,6 @@ impl HttpDownloader {
             ));
         }
         let expected = end - start + 1;
-        let mut received: u64 = 0;
         loop {
             self.lock()
                 .pending_range_reads
@@ -1914,7 +1956,7 @@ impl HttpDownloader {
             };
             self.lock().pending_range_reads.remove(&start);
             let Some(chunk) = chunk? else { break };
-            if received + chunk.len() as u64 > expected {
+            if *received + chunk.len() as u64 > expected {
                 return Err(Fail::RangeUnsupported(
                     "The server sent more data than the requested byte range".into(),
                 ));
@@ -1925,7 +1967,7 @@ impl HttpDownloader {
             if token.is_cancelled() {
                 return Err(Fail::Aborted);
             }
-            let offset = start + received;
+            let offset = start + *received;
             {
                 let mut file = shared.file.lock().unwrap();
                 file.seek(SeekFrom::Start(offset))
@@ -1938,7 +1980,7 @@ impl HttpDownloader {
                 offset,
                 offset + chunk.len() as u64,
             );
-            received += chunk.len() as u64;
+            *received += chunk.len() as u64;
             {
                 let mut s = self.lock();
                 s.url_refresh_attempted = false;
@@ -1963,7 +2005,7 @@ impl HttpDownloader {
                 return Err(Fail::Aborted);
             }
         }
-        if received != expected {
+        if *received != expected {
             return Err(Fail::Retryable(
                 "Byte range ended before its expected size".into(),
             ));
@@ -2197,4 +2239,230 @@ fn verify_prefix_chunk(file: &mut File, remote: &[u8], offset: u64) -> Result<()
         return Err(mismatch());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::sync::atomic::AtomicBool;
+    use std::thread;
+
+    const SIZE: u64 = 1024 * 1024;
+    const RANGE: u64 = 64 * 1024;
+    const FAULTY: u64 = 2 * RANGE;
+
+    #[derive(Clone, Copy)]
+    enum Fault {
+        /// 503 with this Retry-After, in seconds.
+        Refuse(u64),
+        /// Sends half the range, then closes the connection.
+        DropHalfway,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Outcome {
+        Refused,
+        Dropped,
+        Sent,
+        /// The client hung up before the range was sent.
+        ClientGone,
+    }
+
+    #[derive(Clone, Debug)]
+    struct Served {
+        start: u64,
+        end: u64,
+        at: Instant,
+        finished: Instant,
+        outcome: Outcome,
+    }
+
+    /// A one-file server that answers byte ranges slowly (so connections
+    /// overlap) and injects `fault` into the first request for `FAULTY`.
+    struct Server {
+        url: String,
+        data: Arc<Vec<u8>>,
+        log: Arc<Mutex<Vec<Served>>>,
+    }
+
+    impl Server {
+        fn start(fault: Fault) -> Server {
+            let data: Arc<Vec<u8>> = Arc::new(
+                (0..SIZE)
+                    .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+                    .collect(),
+            );
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let faults = Arc::new(AtomicBool::new(true));
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/game.bin", listener.local_addr().unwrap());
+            let (served, bytes) = (log.clone(), data.clone());
+            thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let (log, data, faults) = (served.clone(), bytes.clone(), faults.clone());
+                    thread::spawn(move || answer(stream, &data, fault, &faults, &log));
+                }
+            });
+            Server { url, data, log }
+        }
+
+        fn served(&self) -> Vec<Served> {
+            self.log.lock().unwrap().clone()
+        }
+    }
+
+    fn answer(
+        mut stream: TcpStream,
+        data: &[u8],
+        fault: Fault,
+        faults: &AtomicBool,
+        log: &Mutex<Vec<Served>>,
+    ) {
+        let at = Instant::now();
+        let mut range = None;
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("range")
+            {
+                let spec = value.trim().strip_prefix("bytes=").unwrap();
+                let (start, end) = spec.split_once('-').unwrap();
+                let start: u64 = start.parse().unwrap();
+                let end = end.parse().unwrap_or(SIZE - 1).min(SIZE - 1);
+                range = Some((start, end));
+            }
+        }
+        let (start, end) = range.expect("every request asks for a byte range");
+        let faulty = start == FAULTY && faults.swap(false, Ordering::SeqCst);
+        let outcome = match fault {
+            Fault::Refuse(retry_after) if faulty => {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {retry_after}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                Outcome::Refused
+            }
+            _ => {
+                let body = &data[start as usize..=end as usize];
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{SIZE}\r\nETag: \"v1\"\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let body = match fault {
+                    Fault::DropHalfway if faulty => &body[..body.len() / 2],
+                    _ => body,
+                };
+                let sent = stream.write_all(head.as_bytes()).is_ok()
+                    && body.chunks(body.len().div_ceil(4)).all(|piece| {
+                        thread::sleep(Duration::from_millis(20));
+                        stream.write_all(piece).and_then(|_| stream.flush()).is_ok()
+                    });
+                match (sent, faulty) {
+                    (false, _) => Outcome::ClientGone,
+                    (true, true) => Outcome::Dropped,
+                    (true, false) => Outcome::Sent,
+                }
+            }
+        };
+        let _ = stream.shutdown(Shutdown::Both);
+        log.lock().unwrap().push(Served {
+            start,
+            end,
+            at,
+            finished: Instant::now(),
+            outcome,
+        });
+    }
+
+    /// Downloads the server's file over 4 connections in 64 KiB ranges and
+    /// checks it arrived intact, each byte counted once.
+    async fn download(server: &Server) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        range_state::configure_directory(std::env::temp_dir().join("hydra-downloads-test-ranges"));
+        let folder = std::env::temp_dir().join(format!("hydra-http-test-{}", uuid::Uuid::new_v4()));
+        let mut options = Options::new(&server.url, &folder, Some("game.bin".into()));
+        options.parallel_range_size = Some(RANGE);
+        options.parallel_range_connections = Some(4);
+        let downloader = HttpDownloader::new();
+        let result = downloader.start(options).await;
+        let file = std::fs::read(folder.join("game.bin"));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(result, Ok(()));
+        assert!(
+            file.unwrap() == *server.data,
+            "the file differs from the server's"
+        );
+        let status = downloader.status().unwrap();
+        assert_eq!(status.phase, Phase::Complete);
+        assert_eq!(status.bytes_downloaded, SIZE);
+    }
+
+    /// Every range but the faulty one was asked for once, in full, and
+    /// sent without the client hanging up.
+    fn assert_others_untouched(served: &[Served]) {
+        for start in (0..SIZE).step_by(RANGE as usize).filter(|s| *s != FAULTY) {
+            let requests: Vec<_> = served.iter().filter(|s| s.start == start).collect();
+            assert_eq!(requests.len(), 1, "range {start} was requested again");
+            assert_eq!(requests[0].end, start + RANGE - 1);
+            assert_eq!(requests[0].outcome, Outcome::Sent);
+        }
+        assert!(
+            served.iter().all(|s| s.outcome != Outcome::ClientGone
+                && (s.start % RANGE == 0 || s.start > FAULTY && s.start < FAULTY + RANGE)),
+            "a connection was cut or restarted: {served:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refused_range_waits_alone_while_the_others_keep_downloading() {
+        let server = Server::start(Fault::Refuse(2));
+        download(&server).await;
+        let served = server.served();
+        assert_others_untouched(&served);
+        let faulty: Vec<_> = served.iter().filter(|s| s.start == FAULTY).collect();
+        assert_eq!(faulty.len(), 2, "{faulty:?}");
+        let (refused, retried) = (faulty[0], faulty[1]);
+        assert_eq!(refused.outcome, Outcome::Refused);
+        assert_eq!(retried.outcome, Outcome::Sent);
+        assert_eq!((retried.start, retried.end), (FAULTY, FAULTY + RANGE - 1));
+        assert!(
+            retried.at.duration_since(refused.at) >= Duration::from_secs(2),
+            "the retry did not wait for Retry-After"
+        );
+        assert!(
+            served
+                .iter()
+                .filter(|s| s.start != FAULTY)
+                .all(|s| s.finished < retried.at),
+            "the other ranges did not finish while the refused one waited"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_dropped_range_resumes_alone_without_restarting_the_others() {
+        let server = Server::start(Fault::DropHalfway);
+        download(&server).await;
+        let served = server.served();
+        assert_others_untouched(&served);
+        let faulty: Vec<_> = served
+            .iter()
+            .filter(|s| s.start >= FAULTY && s.start < FAULTY + RANGE)
+            .collect();
+        assert_eq!(faulty.len(), 2, "{faulty:?}");
+        assert_eq!(faulty[0].outcome, Outcome::Dropped);
+        assert_eq!(faulty[1].outcome, Outcome::Sent);
+        // the retry asks only for the bytes the dropped connection didn't bring
+        assert!(
+            faulty[1].start > FAULTY && faulty[1].start <= FAULTY + RANGE / 2,
+            "the retry started at {}",
+            faulty[1].start
+        );
+        assert_eq!(faulty[1].end, FAULTY + RANGE - 1);
+    }
 }
