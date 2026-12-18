@@ -5,10 +5,15 @@
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/announce_entry.hpp>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef __linux__
+#include <cerrno>
+#include <sys/vfs.h>
+#endif
 
 namespace lt = libtorrent;
 constexpr int MIN_RECONNECT_SECONDS = 10;
@@ -20,6 +25,30 @@ static char* copy_string(std::string const& s) {
   auto p = new char[s.size() + 1];
   std::memcpy(p, s.c_str(), s.size() + 1);
   return p;
+}
+// Full allocation: libtorrent reserves each file's whole size the first time
+// it writes to it (posix_fallocate on Linux; on Windows the file is not made
+// sparse, so NTFS allocates every extension in one run). Pieces arrive in
+// random order, so sparse files end up in tens of thousands of small
+// fragments, and a hard drive reads them several times slower.
+static lt::storage_mode_t storage_mode(const char* save_path) {
+#ifdef __linux__
+  // FAT and exFAT have no sparse files: growing a file already takes its
+  // clusters, and without a native fallocate glibc would write every block.
+  constexpr long MSDOS_MAGIC = 0x4d44, EXFAT_MAGIC = 0x2011bab0;
+  struct statfs fs {};
+  // the nearest folder that exists: the download folder may not yet
+  for (std::filesystem::path p = save_path; !p.empty(); p = p.parent_path()) {
+    if (statfs(p.c_str(), &fs) == 0) {
+      long type = long(fs.f_type);
+      return type == MSDOS_MAGIC || type == EXFAT_MAGIC ? lt::storage_mode_sparse : lt::storage_mode_allocate;
+    }
+    if ((errno != ENOENT && errno != ENOTDIR) || p == p.parent_path()) break;
+  }
+#else
+  (void)save_path;
+#endif
+  return lt::storage_mode_allocate;
 }
 template<class F> static int protect(F f) noexcept {
   try { f(); return 0; }
@@ -55,6 +84,7 @@ int ht_prepare(const char* magnet, const char* path, int seed, int selective, ht
   p->value = lt::parse_magnet_uri(magnet, ec);
   if (ec) throw std::runtime_error("invalid_magnet");
   p->value.save_path = path;
+  p->value.storage_mode = storage_mode(path);
   p->value.flags |= lt::torrent_flags::paused | lt::torrent_flags::auto_managed;
   if (seed) p->value.flags |= lt::torrent_flags::upload_mode;
   if (selective) p->value.flags |= lt::torrent_flags::default_dont_download;
