@@ -51,7 +51,9 @@ fn number(download: &Download, key: &str) -> Option<f64> {
     download.get(key).and_then(Value::as_f64)
 }
 
-fn remaining_bytes(download: &Download, live: Option<Live>) -> f64 {
+/// What the download still needs, past the `reserved` bytes its files
+/// already hold on the drive.
+fn remaining_bytes(download: &Download, live: Option<Live>, reserved: u64) -> f64 {
     let live_size = live.and_then(|l| l.file_size).filter(|s| *s > 0.0);
     let file_size = number(download, "selectedFilesSize")
         .or(live_size)
@@ -64,7 +66,43 @@ fn remaining_bytes(download: &Download, live: Option<Live>) -> f64 {
         .and_then(|l| l.bytes_downloaded)
         .or_else(|| number(download, "bytesDownloaded"))
         .unwrap_or(0.0);
-    (file_size - bytes).max(0.0)
+    (file_size - bytes.max(reserved as f64)).max(0.0)
+}
+
+/// The bytes the drive has given a file, or a folder's files. libtorrent
+/// reserves a torrent file's whole size the first time it writes to it, so
+/// the drive's free space already leaves that out.
+fn allocated_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_file() {
+        return allocated(&meta);
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| allocated_size(&e.path()))
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(unix)]
+fn allocated(meta: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.blocks().saturating_mul(512)
+}
+
+/// libtorrent never sets a file's length ahead of its writes on Windows, and
+/// NTFS gives a file that isn't sparse all of its length.
+#[cfg(not(unix))]
+fn allocated(meta: &std::fs::Metadata) -> u64 {
+    meta.len()
 }
 
 /// The free space of the nearest existing folder's drive.
@@ -146,7 +184,10 @@ pub fn download_disk_space_with(
         (Some(Downloader::Epic), Some(size), Some(folder)) => {
             (size - crate::extraction::directory_size(&base.join(folder)) as f64).max(0.0)
         }
-        _ => remaining_bytes(download, live),
+        (Some(Downloader::Torrent), _, Some(folder)) => {
+            remaining_bytes(download, live, allocated_size(&base.join(folder)))
+        }
+        _ => remaining_bytes(download, live, 0),
     };
     let required = (remaining.ceil() as u64).max(MINIMUM_FREE_DISK_SPACE_BYTES);
     Some(DiskSpace {
@@ -361,5 +402,42 @@ impl Manager {
         }
         let _activation = self.activation.lock().unwrap_or_else(|e| e.into_inner());
         self.activate_next_queued();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+
+    fn download(downloader: Downloader, base: &Path) -> Download {
+        let mut download = Download::new();
+        download.insert("downloader".into(), json!(downloader as i64));
+        download.insert("downloadPath".into(), json!(base.to_string_lossy()));
+        download.insert("folderName".into(), json!("game"));
+        download.insert("fileSize".into(), json!(3 * GIB));
+        download.insert("bytesDownloaded".into(), json!(0));
+        download
+    }
+
+    /// A torrent's files hold their space before they fill, so the space
+    /// they take is not needed again.
+    #[test]
+    fn torrent_space_counts_what_its_files_hold() {
+        let base = std::env::temp_dir().join(format!("hydra-disk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("game")).unwrap();
+        std::fs::write(base.join("game/setup.bin"), vec![1u8; 8 * MIB as usize]).unwrap();
+        let free = |_: &Path| Some(3 * GIB - 4 * MIB);
+
+        let torrent = download_disk_space_with(&download(Downloader::Torrent, &base), None, &free);
+        let http = download_disk_space_with(&download(Downloader::Gofile, &base), None, &free);
+        std::fs::remove_dir_all(&base).unwrap();
+
+        let torrent = torrent.unwrap();
+        assert!(torrent.enough, "{torrent:?}");
+        assert!(torrent.required <= 3 * GIB - 8 * MIB);
+        assert!(!http.unwrap().enough);
     }
 }
